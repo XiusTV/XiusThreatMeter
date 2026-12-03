@@ -4,18 +4,25 @@
 ]]
 
 local addonName, ns = ...
+
 local ADDON, NS = addonName, ns
 
-local XiusCore = _G.XiusCore or _G.XiusCoreSettingsLib
-if not XiusCore and C_AddOns and C_AddOns.IsAddOnLoaded then
-    local ok, loaded = pcall(C_AddOns.IsAddOnLoaded, "XiusCore")
-    XiusCore = ok and loaded and true or false
+local XiusCore = _G.XiusCore
+if type(XiusCore) ~= "table" then
+    XiusCore = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
 end
-if not XiusCore and IsAddOnLoaded then
-    local ok, loaded = pcall(IsAddOnLoaded, "XiusCore")
-    XiusCore = ok and loaded and true or false
+if type(XiusCore) ~= "table" then
+    local loaded = false
+    if C_AddOns and C_AddOns.IsAddOnLoaded then
+        local ok, value = pcall(C_AddOns.IsAddOnLoaded, "XiusCore")
+        loaded = ok and value and true or false
+    end
+    if not loaded then
+        return
+    end
+    XiusCore = _G.XiusCore or _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
 end
-if not XiusCore then
+if type(XiusCore) ~= "table" then
     return
 end
 
@@ -23,34 +30,10 @@ local COLOR = NS.COLOR
 local WHITE = NS.WHITE
 local TEMPLATE = NS.BACKDROP_TEMPLATE
 
-local CLASS_TEXTURE = "Interface\\Glues\\CharacterCreate\\UI-CharacterCreate-Classes"
-local CHECK_TEXTURE = "Interface\\Buttons\\UI-CheckBox-Check"
-
--- Match the built-in Damage Done meter: 28px olive-bronze header, black body, 22px buttons.
-local TITLE_HEIGHT = 28
-local HUD_INSET = 1
-local FRAME_CHROME = TITLE_HEIGHT
-local BUTTON_SIZE = 22
-local BUTTON_GAP = 3
-local SIDE_PAD = 4
-local MIN_WIDTH, MAX_WIDTH = 170, 600
-local MIN_HEIGHT, MAX_HEIGHT = 80, 800
-local MAX_ROWS = 40
--- Events are coalesced so a busy fight scans a few times a second, not once
--- per event. The combat poll is only a safety net for threat that changes
--- without a client event (the server itself updates about once a second).
-local EVENT_THROTTLE = 0.2
-local COMBAT_REFRESH = 0.6
-local IDLE_REFRESH = 1
-local TEST_REFRESH = 1
-local BAR_FILL = 0.8
-local BAR_BACK = 0.12
--- Cap recycled tables so long sessions / rapid target swaps never grow pools forever.
-local POOL_CAP = 64
-local ID_POOL_CAP = 96
-local RATE_POOL_CAP = 64
-
-local CLASS_COORDS = {
+-- ns.Data / ns.UI / ns.State: shared tables keep this chunk under 140 locals.
+NS.Data.CLASS_TEXTURE = "Interface\\Glues\\CharacterCreate\\UI-CharacterCreate-Classes"
+NS.Data.CHECK_TEXTURE = "Interface\\Buttons\\UI-CheckBox-Check"
+NS.Data.CLASS_COORDS = {
     WARRIOR = { 0, 0.25, 0, 0.25 },
     MAGE = { 0.25, 0.49609375, 0, 0.25 },
     ROGUE = { 0.49609375, 0.7421875, 0, 0.25 },
@@ -65,8 +48,7 @@ local CLASS_COORDS = {
     DEMONHUNTER = { 0.7421875, 0.98828125, 0.5, 0.75 },
     EVOKER = { 0, 0.25, 0.75, 1 },
 }
-
-local FALLBACK_CLASS_COLORS = {
+NS.Data.FALLBACK_CLASS_COLORS = {
     WARRIOR = { r = 0.78, g = 0.61, b = 0.43 },
     MAGE = { r = 0.25, g = 0.78, b = 0.92 },
     ROGUE = { r = 1.00, g = 0.96, b = 0.41 },
@@ -81,11 +63,40 @@ local FALLBACK_CLASS_COLORS = {
     DEMONHUNTER = { r = 0.64, g = 0.19, b = 0.79 },
     EVOKER = { r = 0.20, g = 0.58, b = 0.50 },
 }
+NS.Data.MOB_TOKEN_GUID = {
+    target = "token:target",
+    focus = "token:focus",
+    targettarget = "token:targettarget",
+    focustarget = "token:focustarget",
+}
+-- Combat redraws ~18 FPS. No COMBAT_LOG_EVENT_UNFILTERED (forbidden on 16001).
+NS.Data.C = {
+    TITLE_HEIGHT = 28,
+    HUD_INSET = 1,
+    BUTTON_SIZE = 22,
+    BUTTON_GAP = 3,
+    SIDE_PAD = 4,
+    MIN_WIDTH = 170,
+    MAX_WIDTH = 600,
+    MIN_HEIGHT = 80,
+    MAX_HEIGHT = 800,
+    MAX_ROWS = 40,
+    RENDER_INTERVAL = 0.055,
+    COMBAT_REFRESH = 0.5,
+    TEST_REFRESH = 1,
+    BAR_FILL = 0.8,
+    BAR_BACK = 0.12,
+    POOL_CAP = 64,
+    ID_POOL_CAP = 96,
+    RATE_POOL_CAP = 64,
+}
+NS.Data.C.FRAME_CHROME = NS.Data.C.TITLE_HEIGHT
+NS.Data.C.EVENT_THROTTLE = NS.Data.C.RENDER_INTERVAL
+NS.Data.formatCache = NS.Data.formatCache or {}
 
+-- Hot-path API locals (Retail / Forever only — no Classic Era roster APIs).
 local UnitDetailedThreatSituation = _G.UnitDetailedThreatSituation
 local UnitThreatSituation = _G.UnitThreatSituation
-local issecretvalue = _G.issecretvalue
-local canaccessvalue = _G.canaccessvalue
 local UnitExists = _G.UnitExists
 local UnitIsVisible = _G.UnitIsVisible
 local UnitName = _G.UnitName
@@ -97,8 +108,13 @@ local UnitGUID = _G.UnitGUID
 local IsInRaid = _G.IsInRaid
 local IsInGroup = _G.IsInGroup
 local GetNumGroupMembers = _G.GetNumGroupMembers
-local GetNumRaidMembers = _G.GetNumRaidMembers
-local GetNumPartyMembers = _G.GetNumPartyMembers
+local GetTime = _G.GetTime
+local wipe = _G.wipe or function(t)
+    for k in pairs(t) do
+        t[k] = nil
+    end
+    return t
+end
 local floor = math.floor
 local abs = math.abs
 local max = math.max
@@ -107,44 +123,53 @@ local format = string.format
 local sort = table.sort
 local remove = table.remove
 
+-- Fresh runtime state every load (never keep frame refs across /reload).
+local S = NS.State
+S.ui = { rows = {}, numRows = 1 }
+S.data = {}
+S.pool = {}
+S.idPool = {}
+S.ratePool = {}
+S.identity = {}
+S.transient = {}
+S.threatRate = {}
+S.pctText = {}
+S.party = {}
+S.partypet = {}
+S.raid = {}
+S.raidpet = {}
+S.isPartyUnit = {}
+NS.UI.meter = S.ui
+
+local C = NS.Data.C
 local DB
-local ui = { rows = {}, numRows = 1 }
-local data = {}
-local pool = {}
-local idPool = {}
-local ratePool = {}
-local identity = {}
-local transient = {}
-local testMode = false
-local testPlayerName, testPlayerClass
-local warned = false
-local inCombat = false
-local scanTime = 0
-local playerEntry
-local petEntry
-local heldPet
-local hoveredRow
-local apiMissing = false
-local petSerial = 0
-local scriptError = false
-local updating = false
-local tickElapsed = 0
-local threatDirty = false
-local usingOnUpdate = false
-local lastMobGUID
-local lastMobName
-local SyncDriver
-local RequestUpdate
-local CheckWarning
+local ui, data, pool, idPool, ratePool = S.ui, S.data, S.pool, S.idPool, S.ratePool
+local identity, transient, threatRate = S.identity, S.transient, S.threatRate
+
+local testMode, testPlayerName, testPlayerClass = false, nil, nil
+local warned, inCombat, scanTime = false, false, 0
+local playerEntry, petEntry, heldPet, hoveredRow
+local apiMissing, petSerial, scriptError = false, 0, false
+local updating, tickElapsed, threatDirty, usingOnUpdate = false, 0, false, false
+local lastMobGUID, lastMobName
+local rosterMode = "solo"
 
 -- Secret numbers can be drawn by widgets. They cannot be compared, sorted, or concatenated.
--- Forever can throw from issecretvalue/canaccessvalue; always wrap in pcall.
-local function IsSecret(v)
+-- Prefer XiusCore SecretValue; fall back to a local pcall path if Core is mid-load.
+function NS.Fn.IsSecret(v)
+    local secrets = NS.State.secrets
+    if secrets == nil and XiusCore and XiusCore.UseService then
+        secrets = XiusCore:UseService("SecretValue") or false
+        NS.State.secrets = secrets
+    end
+    if secrets and secrets.IsSecret then
+        return secrets:IsSecret(v)
+    end
     if v == nil then
         return false
     end
-    -- Forever can throw from issecretvalue/canaccessvalue; treat failure as secret
-    -- so form shifts / combat never do arithmetic on restricted numbers.
+    local issecretvalue = _G.issecretvalue
+    local canaccessvalue = _G.canaccessvalue
     if issecretvalue then
         local ok, secret = pcall(issecretvalue, v)
         if not ok or secret then
@@ -160,20 +185,28 @@ local function IsSecret(v)
     return false
 end
 
-local function ReleaseToPool(pool, item, cap)
+function NS.Fn.ReleaseToPool(pool, item, cap)
     if not item or not pool then
         return
     end
-    if #pool >= (cap or POOL_CAP) then
+    if #pool >= (cap or C.POOL_CAP) then
         return
     end
     pool[#pool + 1] = item
 end
 
-local function PlayerInCombat()
+function NS.Fn.PlayerInCombat()
+    local gate = NS.State.combat
+    if gate == nil and XiusCore and XiusCore.UseService then
+        gate = XiusCore:UseService("CombatGate") or false
+        NS.State.combat = gate
+    end
+    if gate and gate.InCombat then
+        return gate:InCombat() and true or false
+    end
     if InCombatLockdown then
         local okLock, locked = pcall(InCombatLockdown)
-        if okLock and not IsSecret(locked) then
+        if okLock and not NS.Fn.IsSecret(locked) then
             return locked and true or false
         end
     end
@@ -182,26 +215,26 @@ local function PlayerInCombat()
     end
     local ok, state = pcall(UnitAffectingCombat, "player")
     -- nil = unknown/secret; callers must keep the last trusted combat flag.
-    if not ok or state == nil or IsSecret(state) then
+    if not ok or state == nil or NS.Fn.IsSecret(state) then
         return nil
     end
     return state and true or false
 end
 
-local function IsNumberLike(v)
-    if IsSecret(v) then
+function NS.Fn.IsNumberLike(v)
+    if NS.Fn.IsSecret(v) then
         return true
     end
     return type(v) == "number"
 end
 
-local PCT_TEXT = {}
+local PCT_TEXT = S.pctText
 for i = -10, 300 do
     PCT_TEXT[i] = i .. "%"
 end
 
-local PARTY, PARTYPET, RAID, RAIDPET = {}, {}, {}, {}
-local IS_PARTY_UNIT = {}
+local PARTY, PARTYPET, RAID, RAIDPET = S.party, S.partypet, S.raid, S.raidpet
+local IS_PARTY_UNIT = S.isPartyUnit
 for i = 1, 4 do
     PARTY[i] = "party" .. i
     PARTYPET[i] = "partypet" .. i
@@ -217,8 +250,9 @@ end
 -- Helpers
 ----------------------------------------------------------------------
 
-local function FormatValue(n)
-    if IsSecret(n) or type(n) ~= "number" then
+
+function NS.Fn.FormatValue(n)
+    if NS.Fn.IsSecret(n) or type(n) ~= "number" then
         return "0"
     end
     if n >= 1000000 then
@@ -226,33 +260,48 @@ local function FormatValue(n)
     elseif n >= 10000 then
         return format("%.1fK", n / 1000)
     end
-    return tostring(floor(n + 0.5))
+    local i = floor(n + 0.5)
+    local cached = NS.Data.formatCache[i]
+    if cached then
+        return cached
+    end
+    -- Cache small integers only; avoids unbounded growth from huge threat ticks.
+    if i >= 0 and i <= 99999 then
+        cached = tostring(i)
+        NS.Data.formatCache[i] = cached
+        return cached
+    end
+    return tostring(i)
 end
 
-local threatRate = {}
-
-local function NoteThreatRate(unit, value)
-    if not unit or IsSecret(value) or type(value) ~= "number" then
+function NS.Fn.NoteThreatRate(unit, value)
+    if not unit or NS.Fn.IsSecret(value) or type(value) ~= "number" then
         return 0
     end
     local now = scanTime > 0 and scanTime or GetTime()
     local sample = threatRate[unit]
     if not sample then
-        sample = remove(ratePool) or {}
+        sample = remove(ratePool)
+        if sample then
+            wipe(sample)
+        else
+            sample = {}
+        end
         sample.value = value
         sample.time = now
         sample.tps = 0
         threatRate[unit] = sample
         return 0
     end
-    local dt = now - sample.time
+    local dt = now - (sample.time or now)
+    -- Guard dt so a clock jump / first sample never divides by zero.
     if dt >= 0.75 then
-        local gained = value - sample.value
+        local gained = value - (sample.value or value)
         if gained < 0 then
             gained = 0
         end
         local instant = gained / dt
-        if sample.tps > 0 then
+        if sample.tps and sample.tps > 0 then
             sample.tps = sample.tps * 0.65 + instant * 0.35
         else
             sample.tps = instant
@@ -260,11 +309,11 @@ local function NoteThreatRate(unit, value)
         sample.value = value
         sample.time = now
     end
-    return sample.tps
+    return sample.tps or 0
 end
 
-local function QuantizeValue(n)
-    if IsSecret(n) or type(n) ~= "number" then
+function NS.Fn.QuantizeValue(n)
+    if NS.Fn.IsSecret(n) or type(n) ~= "number" then
         return 0
     end
     if n >= 1000000 then
@@ -275,7 +324,7 @@ local function QuantizeValue(n)
     return floor(n + 0.5)
 end
 
-local function ClampDB(v, minV, maxV, default)
+function NS.Fn.ClampDB(v, minV, maxV, default)
     if type(v) ~= "number" or v ~= v then
         return default
     end
@@ -288,12 +337,12 @@ local function ClampDB(v, minV, maxV, default)
     return v
 end
 
-local function SanitizeDB()
+function NS.Fn.SanitizeDB()
     if not DB then
         return
     end
     local function SnapStep(v, step, minV, maxV, default)
-        v = ClampDB(v, minV, maxV, default)
+        v = NS.Fn.ClampDB(v, minV, maxV, default)
         local n = floor(v / step + 0.5) * step
         if step < 1 then
             n = floor(n * 100 + 0.5) / 100
@@ -309,8 +358,8 @@ local function SanitizeDB()
     DB.bgAlpha = SnapStep(DB.bgAlpha, 0.05, 0, 1, 1)
     DB.barHeight = SnapStep(DB.barHeight, 1, 12, 32, 19)
     DB.barSpacing = SnapStep(DB.barSpacing, 1, 0, 8, 2)
-    DB.width = SnapStep(DB.width, 1, MIN_WIDTH, MAX_WIDTH, 250)
-    DB.height = SnapStep(DB.height, 1, MIN_HEIGHT, MAX_HEIGHT, 190)
+    DB.width = SnapStep(DB.width, 1, C.MIN_WIDTH, C.MAX_WIDTH, 250)
+    DB.height = SnapStep(DB.height, 1, C.MIN_HEIGHT, C.MAX_HEIGHT, 190)
     DB.warnThreshold = SnapStep(DB.warnThreshold, 5, 50, 100, 90)
     DB.fontSize = SnapStep(DB.fontSize, 1, 8, 18, 11)
     if DB.mode ~= "focus" and DB.mode ~= "target" then
@@ -370,76 +419,57 @@ local function SanitizeDB()
     end
 end
 
-local function GetClassRGB(class)
-    if IsSecret(class) or not class then
+function NS.Fn.GetClassRGB(class)
+    if NS.Fn.IsSecret(class) or not class then
         return 0.6, 0.6, 0.6
     end
     local t = (CUSTOM_CLASS_COLORS and CUSTOM_CLASS_COLORS[class])
         or (RAID_CLASS_COLORS and RAID_CLASS_COLORS[class])
-        or FALLBACK_CLASS_COLORS[class]
+        or NS.Data.FALLBACK_CLASS_COLORS[class]
     if t then
         return t.r, t.g, t.b
     end
     return 0.6, 0.6, 0.6
 end
 
-local function InRaid()
+function NS.Fn.InRaid()
     if IsInRaid then
         local ok, r = pcall(IsInRaid)
-        if ok and not IsSecret(r) then
+        if ok and not NS.Fn.IsSecret(r) then
             return r and true or false
         end
     end
-    if GetNumRaidMembers then
-        local ok, n = pcall(GetNumRaidMembers)
-        if ok and not IsSecret(n) and type(n) == "number" then
-            return n > 0
-        end
-    end
+    -- Retail / Forever: raid membership is IsInRaid; group size alone is not enough.
     return false
 end
 
-local function InGroup()
+function NS.Fn.InGroup()
     if IsInGroup then
         local ok, g = pcall(IsInGroup)
-        if ok and not IsSecret(g) then
+        if ok and not NS.Fn.IsSecret(g) then
             return g and true or false
         end
     end
     if GetNumGroupMembers then
         local ok, n = pcall(GetNumGroupMembers)
-        if ok and not IsSecret(n) and type(n) == "number" then
+        if ok and not NS.Fn.IsSecret(n) and type(n) == "number" then
             return n > 0
-        end
-    end
-    if GetNumRaidMembers then
-        local ok, n = pcall(GetNumRaidMembers)
-        if ok and not IsSecret(n) and type(n) == "number" and n > 0 then
-            return true
-        end
-    end
-    if GetNumPartyMembers then
-        local ok, n = pcall(GetNumPartyMembers)
-        if ok and not IsSecret(n) and type(n) == "number" and n > 0 then
-            return true
         end
     end
     return false
 end
 
-local rosterMode = "solo"
-
-local function RefreshRoster()
-    if InRaid() then
+function NS.Fn.RefreshRoster()
+    if NS.Fn.InRaid() then
         rosterMode = "raid"
-    elseif InGroup() then
+    elseif NS.Fn.InGroup() then
         rosterMode = "party"
     else
         rosterMode = "solo"
     end
 end
 
-local function IsRosterAllowed()
+function NS.Fn.IsRosterAllowed()
     if not DB then
         return true
     end
@@ -453,7 +483,7 @@ local function IsRosterAllowed()
     return true
 end
 
-local function ShowTooltip(owner, title, line)
+function NS.Fn.ShowTooltip(owner, title, line)
     GameTooltip:SetOwner(owner, "ANCHOR_BOTTOM")
     GameTooltip:SetText(title, 1, 0.82, 0)
     if line then
@@ -462,7 +492,7 @@ local function ShowTooltip(owner, title, line)
     GameTooltip:Show()
 end
 
-local function HideTooltip()
+function NS.Fn.HideTooltip()
     GameTooltip:Hide()
 end
 
@@ -470,46 +500,65 @@ end
 -- Threat data
 ----------------------------------------------------------------------
 
-local function ClearData()
+function NS.Fn.ClearThreatRates()
+    for unit, sample in pairs(threatRate) do
+        if sample then
+            wipe(sample)
+        end
+        NS.Fn.ReleaseToPool(ratePool, sample, C.RATE_POOL_CAP)
+        threatRate[unit] = nil
+    end
+end
+
+function NS.Fn.ClearData(keepRates)
     if heldPet then
-        ReleaseToPool(pool, heldPet, POOL_CAP)
+        wipe(heldPet)
+        NS.Fn.ReleaseToPool(pool, heldPet, C.POOL_CAP)
         heldPet = nil
     end
     playerEntry = nil
     petEntry = nil
     for i = #data, 1, -1 do
-        ReleaseToPool(pool, data[i], POOL_CAP)
+        local e = data[i]
+        if e then
+            wipe(e)
+        end
+        NS.Fn.ReleaseToPool(pool, e, C.POOL_CAP)
         data[i] = nil
     end
-    -- Drop TPS samples with the bars so a new target/combat drop never
-    -- inherits stale rate state from the previous fight.
-    for unit, sample in pairs(threatRate) do
-        ReleaseToPool(ratePool, sample, RATE_POOL_CAP)
-        threatRate[unit] = nil
+    -- Drop TPS samples when clearing for a new fight/target, but preserve them
+    -- across live threat refreshes so TPS deltas accumulate properly.
+    if not keepRates then
+        NS.Fn.ClearThreatRates()
     end
 end
 
-local function NewEntry()
-    local e = remove(pool) or {}
+function NS.Fn.NewEntry()
+    local e = remove(pool)
+    if e then
+        wipe(e)
+    else
+        e = {}
+    end
     local idx = #data + 1
     data[idx] = e
     e.order = idx
     return e
 end
 
-local function PlainPct(entry)
-    if not entry or IsSecret(entry.pct) or type(entry.pct) ~= "number" then
+function NS.Fn.PlainPct(entry)
+    if not entry or NS.Fn.IsSecret(entry.pct) or type(entry.pct) ~= "number" then
         return nil
     end
     return entry.pct
 end
 
-local function PlainGuid(unit)
+function NS.Fn.PlainGuid(unit)
     if not UnitGUID or unit == nil then
         return nil
     end
     local ok, guid = pcall(UnitGUID, unit)
-    if not ok or IsSecret(guid) or type(guid) ~= "string" then
+    if not ok or NS.Fn.IsSecret(guid) or type(guid) ~= "string" then
         return nil
     end
     return guid
@@ -518,20 +567,20 @@ end
 -- true, false, or nil when the client will not allow the comparison.
 -- Group tokens such as raid12 can come back secret on a restricted map,
 -- so a guid match is the backup. The "player" and "pet" tokens never need this.
-local function SameUnit(unit, other)
+function NS.Fn.SameUnit(unit, other)
     if unit == other then
         return true
     end
     if UnitIsUnit then
         local ok, same = pcall(UnitIsUnit, unit, other)
-        if ok and not IsSecret(same) then
+        if ok and not NS.Fn.IsSecret(same) then
             return same and true or false
         end
     end
     if UnitGUID then
-        local targetGuid = PlainGuid(other)
+        local targetGuid = NS.Fn.PlainGuid(other)
         if targetGuid then
-            local guid = PlainGuid(unit)
+            local guid = NS.Fn.PlainGuid(unit)
             if guid then
                 return guid == targetGuid
             end
@@ -540,21 +589,21 @@ local function SameUnit(unit, other)
     return nil
 end
 
-local function WipeIdentity()
+function NS.Fn.WipeIdentity()
     petSerial = petSerial + 1
     for unit, id in pairs(identity) do
-        ReleaseToPool(idPool, id, ID_POOL_CAP)
+        if id then
+            wipe(id)
+        end
+        NS.Fn.ReleaseToPool(idPool, id, C.ID_POOL_CAP)
         identity[unit] = nil
     end
-    for unit, sample in pairs(threatRate) do
-        ReleaseToPool(ratePool, sample, RATE_POOL_CAP)
-        threatRate[unit] = nil
-    end
+    NS.Fn.ClearThreatRates()
 end
 
 -- Name, class and "is this me / my pet?" stay valid until the roster, a pet,
 -- or a name resolves. Threat numbers are never cached.
-local function GetIdentity(unit, isPet)
+function NS.Fn.GetIdentity(unit, isPet)
     local id = identity[unit]
     if id then
         return id
@@ -587,12 +636,12 @@ local function GetIdentity(unit, isPet)
                     petExists = existsResult
                 end
             end
-            if not IsSecret(petExists) then
+            if not NS.Fn.IsSecret(petExists) then
                 if not petExists then
                     isOwnPet = false
                     petChecked = true
                 else
-                    local same = SameUnit(unit, "pet")
+                    local same = NS.Fn.SameUnit(unit, "pet")
                     if same ~= nil then
                         isOwnPet = same
                         petChecked = true
@@ -600,7 +649,7 @@ local function GetIdentity(unit, isPet)
                 end
             end
         end
-        if IsSecret(name) then
+        if NS.Fn.IsSecret(name) then
             transient.name = name
             transient.class = nil
             transient.isPlayer = false
@@ -630,7 +679,7 @@ local function GetIdentity(unit, isPet)
             isPlayer = false
             playerChecked = true
         else
-            local same = SameUnit(unit, "player")
+            local same = NS.Fn.SameUnit(unit, "player")
             if same ~= nil then
                 isPlayer = same
                 playerChecked = true
@@ -642,15 +691,15 @@ local function GetIdentity(unit, isPet)
                 class = classResult
             end
         end
-        if IsSecret(name) or IsSecret(class) then
-            if IsSecret(name) then
+        if NS.Fn.IsSecret(name) or NS.Fn.IsSecret(class) then
+            if NS.Fn.IsSecret(name) then
                 transient.name = name
             elseif not name or name == "" then
                 transient.name = UNKNOWN or "Unknown"
             else
                 transient.name = name
             end
-            if IsSecret(class) then
+            if NS.Fn.IsSecret(class) then
                 transient.class = nil
             else
                 transient.class = class
@@ -675,7 +724,12 @@ local function GetIdentity(unit, isPet)
             return transient
         end
     end
-    id = remove(idPool) or {}
+    id = remove(idPool)
+    if id then
+        wipe(id)
+    else
+        id = {}
+    end
     id.name = name
     id.class = class
     id.isPlayer = isPlayer
@@ -683,7 +737,7 @@ local function GetIdentity(unit, isPet)
     id.isOwnPet = isOwnPet
     id.petChecked = petChecked
     if isPet then
-        local guid = PlainGuid(unit)
+        local guid = NS.Fn.PlainGuid(unit)
         if not guid then
             id.iconID = unit
             id.petSerial = petSerial
@@ -699,7 +753,7 @@ local function GetIdentity(unit, isPet)
     return id
 end
 
-local function SortData(a, b)
+function NS.Fn.SortData(a, b)
     if a == b then
         return false
     end
@@ -712,8 +766,8 @@ local function SortData(a, b)
         return not a.secret
     end
     if a.secret then
-        local ap = PlainPct(a)
-        local bp = PlainPct(b)
+        local ap = NS.Fn.PlainPct(a)
+        local bp = NS.Fn.PlainPct(b)
         local aHasPct = ap ~= nil
         local bHasPct = bp ~= nil
         if aHasPct ~= bHasPct then
@@ -757,13 +811,13 @@ local function SortData(a, b)
     return (a.order or 0) < (b.order or 0)
 end
 
-local function Hostile(unit)
+function NS.Fn.Hostile(unit)
     local okExists, exists = pcall(UnitExists, unit)
-    if not okExists or IsSecret(exists) or not exists then
+    if not okExists or NS.Fn.IsSecret(exists) or not exists then
         return false
     end
     local okCan, can = pcall(UnitCanAttack, "player", unit)
-    if not okCan or IsSecret(can) then
+    if not okCan or NS.Fn.IsSecret(can) then
         -- Compound tokens such as targettarget are hidden on restricted maps.
         -- Treat that as hostile so a healer still tracks the tank's target.
         return true
@@ -774,37 +828,40 @@ end
 -- Target mode prefers your target, then whatever your target is fighting
 -- (so a healer targeting the tank still sees the boss). Focus mode does
 -- the same with focus / focustarget.
-local function GetMobUnit()
+function NS.Fn.GetMobUnit()
     if DB.mode == "focus" then
-        if Hostile("focus") then
+        if NS.Fn.Hostile("focus") then
             return "focus"
         end
-        if Hostile("focustarget") then
+        if NS.Fn.Hostile("focustarget") then
             return "focustarget"
         end
         return nil
     end
-    if Hostile("target") then
+    if NS.Fn.Hostile("target") then
         return "target"
     end
-    if Hostile("targettarget") then
+    if NS.Fn.Hostile("targettarget") then
         return "targettarget"
     end
     return nil
 end
 
-local function AddUnit(unit, mob, isPet)
+function NS.Fn.AddUnit(unit, mob, isPet)
+    if unit == nil or mob == nil or NS.Fn.IsSecret(unit) or NS.Fn.IsSecret(mob) then
+        return
+    end
     local okExists, exists = pcall(UnitExists, unit)
-    if not okExists or IsSecret(exists) or not exists then
+    if not okExists or NS.Fn.IsSecret(exists) or not exists then
         local stale = identity[unit]
         if stale then
             wipe(stale)
-            ReleaseToPool(idPool, stale, ID_POOL_CAP)
+            NS.Fn.ReleaseToPool(idPool, stale, C.ID_POOL_CAP)
             identity[unit] = nil
         end
         return
     end
-    local id = GetIdentity(unit, isPet)
+    local id = NS.Fn.GetIdentity(unit, isPet)
     if not id then
         return
     end
@@ -815,7 +872,7 @@ local function AddUnit(unit, mob, isPet)
                     return
                 end
             else
-                local same = SameUnit(unit, "pet")
+                local same = NS.Fn.SameUnit(unit, "pet")
                 if same == nil then
                     return
                 end
@@ -835,7 +892,7 @@ local function AddUnit(unit, mob, isPet)
                     return
                 end
             else
-                local same = SameUnit(unit, "player")
+                local same = NS.Fn.SameUnit(unit, "player")
                 if same == nil then
                     return
                 end
@@ -861,16 +918,16 @@ local function AddUnit(unit, mob, isPet)
         return
     end
 
-    local tankSecret = IsSecret(isTanking)
-    local statusSecret = IsSecret(status)
-    local scaledSecret = IsSecret(scaledPct)
-    local rawSecret = IsSecret(rawPct)
-    local valueSecret = IsSecret(value)
+    local tankSecret = NS.Fn.IsSecret(isTanking)
+    local statusSecret = NS.Fn.IsSecret(status)
+    local scaledSecret = NS.Fn.IsSecret(scaledPct)
+    local rawSecret = NS.Fn.IsSecret(rawPct)
+    local valueSecret = NS.Fn.IsSecret(value)
     local valuesSecret = scaledSecret or rawSecret or valueSecret
     local plainStatus = (not statusSecret and type(status) == "number") and status or nil
     if not plainStatus and valuesSecret and UnitThreatSituation then
         local okS, fallbackStatus = pcall(UnitThreatSituation, unit, mob)
-        if okS and not IsSecret(fallbackStatus) and type(fallbackStatus) == "number" then
+        if okS and not NS.Fn.IsSecret(fallbackStatus) and type(fallbackStatus) == "number" then
             plainStatus = fallbackStatus
         end
     end
@@ -892,15 +949,20 @@ local function AddUnit(unit, mob, isPet)
 
     local e
     if isPet and not DB.showPets then
-        e = remove(pool) or {}
+        e = remove(pool)
+        if e then
+            wipe(e)
+        else
+            e = {}
+        end
         e.order = 0
         heldPet = e
     else
-        e = NewEntry()
+        e = NS.Fn.NewEntry()
     end
     e.unit = unit
     e.name = id.name
-    e.nameSecret = IsSecret(id.name)
+    e.nameSecret = NS.Fn.IsSecret(id.name)
     e.class = id.class
     e.isPet = isPet
     e.isPlayer = id.isPlayer and true or false
@@ -953,21 +1015,21 @@ local function AddUnit(unit, mob, isPet)
         e.value = value
     end
     if (DB.showValues or DB.showTPS ~= false) and type(e.value) == "number" and not valuesSecret then
-        e.tps = NoteThreatRate(unit, e.value)
+        e.tps = NS.Fn.NoteThreatRate(unit, e.value)
     else
         e.tps = 0
     end
     if isPet then
         local c = COLOR.pet
         e.r, e.g, e.b = c[1], c[2], c[3]
-        if IsSecret(id.iconID) or not id.iconID then
+        if NS.Fn.IsSecret(id.iconID) or not id.iconID then
             e.iconID = unit
         else
             e.iconID = id.iconID
         end
         e.petSerial = id.petSerial or petSerial
     else
-        e.r, e.g, e.b = GetClassRGB(id.class)
+        e.r, e.g, e.b = NS.Fn.GetClassRGB(id.class)
         e.iconID = nil
         e.petSerial = nil
     end
@@ -978,38 +1040,46 @@ local function AddUnit(unit, mob, isPet)
     end
 end
 
-local function CollectThreat(mob, playerOnly)
-    ClearData()
-    scanTime = GetTime()
+function NS.Fn.CollectThreat(mob, playerOnly)
+    NS.Fn.ClearData(true)
+    if mob == nil or NS.Fn.IsSecret(mob) then
+        return
+    end
+    local okMob, mobExists = pcall(UnitExists, mob)
+    if not okMob or NS.Fn.IsSecret(mobExists) or not mobExists then
+        return
+    end
+    local okT, nowT = pcall(GetTime)
+    scanTime = (okT and not NS.Fn.IsSecret(nowT) and type(nowT) == "number") and nowT or 0
     local pets = DB.showPets
     -- Always read you and your pet from their own tokens. In a raid the same
     -- unit is also raidN / raidpetN, and UnitIsUnit on that slot can be secret.
-    AddUnit("player", mob, false)
+    NS.Fn.AddUnit("player", mob, false)
     if pets or (DB.warnEnabled and DB.warnPets ~= false) then
-        AddUnit("pet", mob, true)
+        NS.Fn.AddUnit("pet", mob, true)
     end
     if not playerOnly then
         if rosterMode == "raid" then
             -- Raid unit ids are not always packed into 1..count, so check every slot.
             -- Empty slots stop at UnitExists and never call the threat API.
             for i = 1, 40 do
-                AddUnit(RAID[i], mob, false)
+                NS.Fn.AddUnit(RAID[i], mob, false)
                 if pets then
-                    AddUnit(RAIDPET[i], mob, true)
+                    NS.Fn.AddUnit(RAIDPET[i], mob, true)
                 end
             end
         elseif rosterMode == "party" then
             for i = 1, 4 do
-                AddUnit(PARTY[i], mob, false)
+                NS.Fn.AddUnit(PARTY[i], mob, false)
                 if pets then
-                    AddUnit(PARTYPET[i], mob, true)
+                    NS.Fn.AddUnit(PARTYPET[i], mob, true)
                 end
             end
         end
     end
     scanTime = 0
     if #data > 1 then
-        sort(data, SortData)
+        sort(data, NS.Fn.SortData)
     end
 end
 
@@ -1029,8 +1099,8 @@ local TEST_BASE = { 10000, 7200, 9000, 5100, 4200, 3600, 3000, 2400, 1800 }
 local TEST_SWING = { 200, 180, 1600, 160, 140, 120, 100, 80, 60 }
 local testPhase = 0
 
-local function BuildTestData()
-    ClearData()
+function NS.Fn.BuildTestData()
+    NS.Fn.ClearData()
     testPhase = testPhase + 0.35
     if not testPlayerName or testPlayerName == "You" then
         local playerName
@@ -1040,7 +1110,7 @@ local function BuildTestData()
                 playerName = nameResult
             end
         end
-        if IsSecret(playerName) or not playerName or playerName == "" or playerName == UNKNOWN then
+        if NS.Fn.IsSecret(playerName) or not playerName or playerName == "" or playerName == UNKNOWN then
             testPlayerName = "You"
         else
             testPlayerName = playerName
@@ -1052,7 +1122,7 @@ local function BuildTestData()
                 myClass = classResult
             end
         end
-        if IsSecret(myClass) then
+        if NS.Fn.IsSecret(myClass) then
             myClass = nil
         end
         testPlayerClass = myClass
@@ -1064,7 +1134,7 @@ local function BuildTestData()
     end
     local tankValue = RowValue(1)
     for i = 1, #TEST_ROSTER do
-        local e = NewEntry()
+        local e = NS.Fn.NewEntry()
         local name, class = TEST_ROSTER[i][1], TEST_ROSTER[i][2]
         local isPlayer = (name == nil)
         if not name then
@@ -1090,7 +1160,7 @@ local function BuildTestData()
         e.value = value
         e.pct = 0
         e.rawPct = 0
-        e.r, e.g, e.b = GetClassRGB(class)
+        e.r, e.g, e.b = NS.Fn.GetClassRGB(class)
         e.iconID = nil
         e.petSerial = nil
         if isPlayer then
@@ -1098,12 +1168,12 @@ local function BuildTestData()
         end
     end
     if DB.showPets then
-        local e = NewEntry()
+        local e = NS.Fn.NewEntry()
         local owner = playerEntry and playerEntry.value or 0
         local hasPet = false
         if UnitExists then
             local exists = UnitExists("pet")
-            hasPet = not IsSecret(exists) and exists and true or false
+            hasPet = not NS.Fn.IsSecret(exists) and exists and true or false
         end
         e.unit = hasPet and "pet" or nil
         e.name = testPlayerName .. "'s Pet"
@@ -1142,14 +1212,14 @@ local function BuildTestData()
         e.rawPct = e.pct
         e.tps = floor(e.value * 0.035 + 0.5)
     end
-    sort(data, SortData)
+    sort(data, NS.Fn.SortData)
 end
 
 ----------------------------------------------------------------------
 -- Rows
 ----------------------------------------------------------------------
 
-local function Row_OnEnter(self)
+function NS.Fn.Row_OnEnter(self)
     local e = self.entry
     if not e then
         return
@@ -1161,19 +1231,19 @@ local function Row_OnEnter(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     end
     local r, g, b = e.r or 1, e.g or 1, e.b or 1
-    if IsSecret(e.name) then
+    if NS.Fn.IsSecret(e.name) then
         pcall(GameTooltip.SetText, GameTooltip, e.name, r, g, b)
     else
         GameTooltip:SetText((e.name and e.name ~= "") and e.name or UNKNOWN or "Unknown", r, g, b)
     end
     local function AddTooltipValue(label, value, asPercent)
-        if IsSecret(value) then
+        if NS.Fn.IsSecret(value) then
             if not pcall(GameTooltip.AddDoubleLine, GameTooltip, label, value, 0.8, 0.8, 0.8, 1, 1, 1) then
                 GameTooltip:AddDoubleLine(label, "Hidden", 0.8, 0.8, 0.8, 1, 1, 1)
             end
             return
         end
-        local text = asPercent and format("%.1f%%", value or 0) or FormatValue(value or 0)
+        local text = asPercent and format("%.1f%%", value or 0) or NS.Fn.FormatValue(value or 0)
         GameTooltip:AddDoubleLine(label, text, 0.8, 0.8, 0.8, 1, 1, 1)
     end
     AddTooltipValue("Threat", e.value, false)
@@ -1185,14 +1255,14 @@ local function Row_OnEnter(self)
     GameTooltip:Show()
 end
 
-local function Row_OnLeave(self)
+function NS.Fn.Row_OnLeave(self)
     if hoveredRow == self then
         hoveredRow = nil
     end
-    HideTooltip()
+    NS.Fn.HideTooltip()
 end
 
-local function BarTexturePath()
+function NS.Fn.BarTexturePath()
     local choice = DB and DB.barTexture
     if choice == "flat" then
         return WHITE
@@ -1203,11 +1273,11 @@ local function BarTexturePath()
     return "Interface\\TargetingFrame\\UI-StatusBar"
 end
 
-local function ApplyRowChrome(row)
+function NS.Fn.ApplyRowChrome(row)
     if not row or not row.bar then
         return
     end
-    local tex = BarTexturePath()
+    local tex = NS.Fn.BarTexturePath()
     if row.barTex ~= tex then
         row.barTex = tex
         row.bar:SetStatusBarTexture(tex)
@@ -1224,13 +1294,13 @@ local function ApplyRowChrome(row)
     end
 end
 
-local function ApplyAllRowChrome()
+function NS.Fn.ApplyAllRowChrome()
     for i = 1, #ui.rows do
-        ApplyRowChrome(ui.rows[i])
+        NS.Fn.ApplyRowChrome(ui.rows[i])
     end
 end
 
-local function CropIcon(tex, coords)
+function NS.Fn.CropIcon(tex, coords)
     if coords then
         local left, right, top, bottom = coords[1], coords[2], coords[3], coords[4]
         local dx = (right - left) * 0.08
@@ -1241,14 +1311,14 @@ local function CropIcon(tex, coords)
     end
 end
 
-local function CreateFramedBox(parent)
+function NS.Fn.CreateFramedBox(parent)
     local box = {}
     box.edge = NS.SolidTexture(parent, "BACKGROUND", 0, COLOR.rowEdge)
     box.inner = NS.SolidTexture(parent, "BACKGROUND", 1, { 0, 0, 0, 1 })
     return box
 end
 
-local function AnchorFramedBox(box, left, right)
+function NS.Fn.AnchorFramedBox(box, left, right)
     box.edge:ClearAllPoints()
     box.edge:SetPoint("TOPLEFT", left, "TOPLEFT", 0, 0)
     box.edge:SetPoint("BOTTOMRIGHT", right, "BOTTOMRIGHT", 0, 0)
@@ -1257,23 +1327,23 @@ local function AnchorFramedBox(box, left, right)
     box.inner:SetPoint("BOTTOMRIGHT", box.edge, "BOTTOMRIGHT", -1, 1)
 end
 
-local function CreateRow(index)
+function NS.Fn.CreateRow(index)
     local row = CreateFrame("Button", nil, ui.body)
     row:EnableMouse(true)
-    row:SetScript("OnEnter", Row_OnEnter)
-    row:SetScript("OnLeave", Row_OnLeave)
+    row:SetScript("OnEnter", NS.Fn.Row_OnEnter)
+    row:SetScript("OnLeave", NS.Fn.Row_OnLeave)
 
     row.iconSlot = CreateFrame("Frame", nil, row)
-    row.iconBox = CreateFramedBox(row.iconSlot)
-    AnchorFramedBox(row.iconBox, row.iconSlot, row.iconSlot)
+    row.iconBox = NS.Fn.CreateFramedBox(row.iconSlot)
+    NS.Fn.AnchorFramedBox(row.iconBox, row.iconSlot, row.iconSlot)
     row.icon = row.iconSlot:CreateTexture(nil, "ARTWORK")
     row.icon:SetPoint("TOPLEFT", row.iconSlot, "TOPLEFT", 1, -1)
     row.icon:SetPoint("BOTTOMRIGHT", row.iconSlot, "BOTTOMRIGHT", -1, 1)
     row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 
     row.barSlot = CreateFrame("Frame", nil, row)
-    row.barBox = CreateFramedBox(row.barSlot)
-    AnchorFramedBox(row.barBox, row.barSlot, row.barSlot)
+    row.barBox = NS.Fn.CreateFramedBox(row.barSlot)
+    NS.Fn.AnchorFramedBox(row.barBox, row.barSlot, row.barSlot)
 
     row.bar = CreateFrame("StatusBar", nil, row.barSlot)
     row.bar:SetPoint("TOPLEFT", row.barSlot, "TOPLEFT", 1, -1)
@@ -1305,13 +1375,13 @@ local function CreateRow(index)
     row.name:SetPoint("RIGHT", row.value, "LEFT", -4, 0)
     row.value:SetPoint("RIGHT", row.barSlot, "RIGHT", -3, 0)
 
-    ApplyRowChrome(row)
+    NS.Fn.ApplyRowChrome(row)
     row:Hide()
     ui.rows[index] = row
     return row
 end
 
-local function LayoutRow(row, index)
+function NS.Fn.LayoutRow(row, index)
     local h, sp = DB.barHeight, DB.barSpacing
     local icons = DB.showIcons and true or false
     local growth = DB.barGrowth == "up" and "up" or "down"
@@ -1348,7 +1418,7 @@ local function LayoutRow(row, index)
     end
 end
 
-local function LayoutRows()
+function NS.Fn.LayoutRows()
     if not ui.body or DB.minimized then
         return
     end
@@ -1363,8 +1433,8 @@ local function LayoutRows()
     local n = floor((bodyH + sp) / denom)
     if n < 1 then
         n = 1
-    elseif n > MAX_ROWS then
-        n = MAX_ROWS
+    elseif n > C.MAX_ROWS then
+        n = C.MAX_ROWS
     end
     if ui.layoutH == h and ui.layoutSp == sp and ui.layoutIcons == icons and ui.layoutGrowth == growth and ui.numRows == n then
         return
@@ -1375,7 +1445,7 @@ local function LayoutRows()
     ui.layoutIcons = icons
     ui.layoutGrowth = growth
     for i = 1, n do
-        LayoutRow(ui.rows[i] or CreateRow(i), i)
+        NS.Fn.LayoutRow(ui.rows[i] or NS.Fn.CreateRow(i), i)
     end
     for i = n + 1, #ui.rows do
         local row = ui.rows[i]
@@ -1385,23 +1455,23 @@ local function LayoutRows()
     end
 end
 
-local function SetRowIcon(row, e)
+function NS.Fn.SetRowIcon(row, e)
     if not DB.showIcons then
         return
     end
     if e.isPet then
         local key = e.unit or "pet"
-        if e.iconID and not IsSecret(e.iconID) then
+        if e.iconID and not NS.Fn.IsSecret(e.iconID) then
             key = e.iconID
         end
         local vis = false
         if e.unit and SetPortraitTexture then
             if UnitIsVisible then
                 local okVis, v = pcall(UnitIsVisible, e.unit)
-                vis = okVis and not IsSecret(v) and v and true or false
+                vis = okVis and not NS.Fn.IsSecret(v) and v and true or false
             elseif UnitExists then
                 local okExists, exists = pcall(UnitExists, e.unit)
-                vis = okExists and not IsSecret(exists) and exists and true or false
+                vis = okExists and not NS.Fn.IsSecret(exists) and exists and true or false
             end
         end
         if row.iconPet ~= key or row.iconPetSerial ~= e.petSerial or (vis and not row.iconPetVis) then
@@ -1423,14 +1493,14 @@ local function SetRowIcon(row, e)
         return
     end
     local classKey = false
-    if not IsSecret(e.class) then
+    if not NS.Fn.IsSecret(e.class) then
         classKey = e.class or false
     end
     if row.iconClass ~= classKey then
-        local coords = classKey and ((CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[classKey]) or CLASS_COORDS[classKey])
+        local coords = classKey and ((CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[classKey]) or NS.Data.CLASS_COORDS[classKey])
         if coords then
-            row.icon:SetTexture(CLASS_TEXTURE)
-            CropIcon(row.icon, coords)
+            row.icon:SetTexture(NS.Data.CLASS_TEXTURE)
+            NS.Fn.CropIcon(row.icon, coords)
         else
             row.icon:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark")
             row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
@@ -1441,9 +1511,9 @@ local function SetRowIcon(row, e)
     end
 end
 
-local function PaintSecretText(fs, showValues, value, pct)
-    local plainPct = (not IsSecret(pct) and type(pct) == "number") and floor(pct + 0.5) or nil
-    if showValues and IsNumberLike(value) and IsNumberLike(pct) then
+function NS.Fn.PaintSecretText(fs, showValues, value, pct)
+    local plainPct = (not NS.Fn.IsSecret(pct) and type(pct) == "number") and floor(pct + 0.5) or nil
+    if showValues and NS.Fn.IsNumberLike(value) and NS.Fn.IsNumberLike(pct) then
         if plainPct then
             if pcall(fs.SetFormattedText, fs, "%.0f (%d%%)", value, plainPct) then
                 return
@@ -1463,26 +1533,26 @@ local function PaintSecretText(fs, showValues, value, pct)
         fs:SetText(PCT_TEXT[plainPct] or (tostring(plainPct) .. "%"))
         return
     end
-    if IsNumberLike(pct) and pcall(fs.SetFormattedText, fs, "%.0f%%", pct) then
+    if NS.Fn.IsNumberLike(pct) and pcall(fs.SetFormattedText, fs, "%.0f%%", pct) then
         return
     end
-    if IsNumberLike(pct) and pcall(fs.SetFormattedText, fs, "%s%%", pct) then
+    if NS.Fn.IsNumberLike(pct) and pcall(fs.SetFormattedText, fs, "%s%%", pct) then
         return
     end
-    if IsNumberLike(pct) then
+    if NS.Fn.IsNumberLike(pct) then
         pcall(fs.SetText, fs, pct)
     end
 end
 
-local function Render()
+function NS.Fn.Render()
     if not ui.body or not ui.frame or not ui.frame:IsShown() or DB.minimized then
         return
     end
-    LayoutRows()
+    NS.Fn.LayoutRows()
     local top = 0
     for i = 1, #data do
         local entry = data[i]
-        if entry and not entry.secret and not IsSecret(entry.value) and type(entry.value) == "number" and entry.value > top then
+        if entry and not entry.secret and not NS.Fn.IsSecret(entry.value) and type(entry.value) == "number" and entry.value > top then
             top = entry.value
         end
     end
@@ -1502,7 +1572,7 @@ local function Render()
             elseif useClassColors then
                 r, g, b = e.r or 0.6, e.g or 0.6, e.b or 0.6
             else
-                local pct = PlainPct(e)
+                local pct = NS.Fn.PlainPct(e)
                 if e.isTanking then
                     r, g, b = 0.85, 0.22, 0.20
                 elseif pct and pct >= (DB.warnThreshold or 90) then
@@ -1515,8 +1585,8 @@ local function Render()
             end
             if row.cr ~= r or row.cg ~= g or row.cb ~= b then
                 row.cr, row.cg, row.cb = r, g, b
-                row.bar:SetStatusBarColor(r * BAR_FILL, g * BAR_FILL, b * BAR_FILL, 1)
-                row.bar.bg:SetVertexColor(r * BAR_BACK, g * BAR_BACK, b * BAR_BACK, 1)
+                row.bar:SetStatusBarColor(r * C.BAR_FILL, g * C.BAR_FILL, b * C.BAR_FILL, 1)
+                row.bar.bg:SetVertexColor(r * C.BAR_BACK, g * C.BAR_BACK, b * C.BAR_BACK, 1)
             end
             if e.secret then
                 if not row.secretMode then
@@ -1529,13 +1599,13 @@ local function Render()
                     row.unitName = nil
                     row.bar:SetMinMaxValues(0, 100)
                 end
-                if IsNumberLike(e.pct) then
+                if NS.Fn.IsNumberLike(e.pct) then
                     pcall(row.bar.SetValue, row.bar, e.pct)
                 end
-                if IsSecret(e.name) or row.rank ~= i or row.unitName ~= e.name then
+                if NS.Fn.IsSecret(e.name) or row.rank ~= i or row.unitName ~= e.name then
                     row.rank = i
                     nameChanged = true
-                    if IsSecret(e.name) then
+                    if NS.Fn.IsSecret(e.name) then
                         row.unitName = nil
                         if not pcall(row.name.SetFormattedText, row.name, "%d. %s", i, e.name) then
                             pcall(row.name.SetText, row.name, e.name)
@@ -1545,7 +1615,7 @@ local function Render()
                         row.name:SetFormattedText("%d. %s", i, e.name or "")
                     end
                 end
-                PaintSecretText(row.value, showValues, e.value, e.pct)
+                NS.Fn.PaintSecretText(row.value, showValues, e.value, e.pct)
             else
                 if row.secretMode then
                     row.secretMode = false
@@ -1559,14 +1629,22 @@ local function Render()
                 local maxChanged = row.maxThreat ~= barMax
                 if maxChanged then
                     row.maxThreat = barMax
-                    row.bar:SetMinMaxValues(0, barMax)
+                    -- Never feed StatusBar a zero max (stuck / NaN fill).
+                    row.bar:SetMinMaxValues(0, barMax > 0 and barMax or 100)
                 end
-                local fillVal = top > 0 and e.value or e.pct
+                local fillVal
+                if top > 0 and type(e.value) == "number" then
+                    fillVal = e.value
+                elseif type(e.pct) == "number" then
+                    fillVal = e.pct
+                else
+                    fillVal = e.isTanking and 100 or 0
+                end
                 if maxChanged or row.barValue ~= fillVal then
                     row.barValue = fillVal
                     row.bar:SetValue(fillVal)
                 end
-                if IsSecret(e.name) then
+                if NS.Fn.IsSecret(e.name) then
                     row.rank = i
                     row.unitName = nil
                     nameChanged = true
@@ -1579,9 +1657,10 @@ local function Render()
                     row.name:SetFormattedText("%d. %s", i, e.name or "")
                     nameChanged = true
                 end
-                local pctInt = floor(e.pct + 0.5)
-                local qVal = showValues and QuantizeValue(e.value) or nil
-                local qTps = showTPS and QuantizeValue(e.tps or 0) or nil
+                local plainPct = (type(e.pct) == "number") and e.pct or 0
+                local pctInt = floor(plainPct + 0.5)
+                local qVal = showValues and NS.Fn.QuantizeValue(e.value) or nil
+                local qTps = showTPS and NS.Fn.QuantizeValue(e.tps or 0) or nil
                 if row.pctInt ~= pctInt or row.valueMode ~= showValues or row.tpsMode ~= showTPS or (showValues and row.rawValue ~= qVal) or (showTPS and row.rawTps ~= qTps) then
                     local pctText = PCT_TEXT[pctInt] or (tostring(pctInt) .. "%")
                     row.pctInt = pctInt
@@ -1590,29 +1669,29 @@ local function Render()
                     row.valueMode = showValues
                     row.tpsMode = showTPS
                     if showValues and showTPS then
-                        row.value:SetFormattedText("%s (%s) %s", FormatValue(e.value), FormatValue(e.tps or 0), pctText)
+                        row.value:SetFormattedText("%s (%s) %s", NS.Fn.FormatValue(e.value), NS.Fn.FormatValue(e.tps or 0), pctText)
                     elseif showValues then
-                        row.value:SetFormattedText("%s %s", FormatValue(e.value), pctText)
+                        row.value:SetFormattedText("%s %s", NS.Fn.FormatValue(e.value), pctText)
                     elseif showTPS then
-                        row.value:SetFormattedText("(%s) %s", FormatValue(e.tps or 0), pctText)
+                        row.value:SetFormattedText("(%s) %s", NS.Fn.FormatValue(e.tps or 0), pctText)
                     else
                         row.value:SetText(pctText)
                     end
                     row.valueText = pctText
                 end
             end
-            SetRowIcon(row, e)
+            NS.Fn.SetRowIcon(row, e)
             row.entry = e
             if not row:IsShown() then
                 row:Show()
             end
             if e.secret then
                 if hoveredRow == row then
-                    Row_OnEnter(row)
+                    NS.Fn.Row_OnEnter(row)
                 end
             elseif hoveredRow == row and (nameChanged or row.tipValue ~= e.value or row.tipPct ~= e.pct or row.tipRaw ~= e.rawPct or row.tipTank ~= e.isTanking) then
                 row.tipValue, row.tipPct, row.tipRaw, row.tipTank = e.value, e.pct, e.rawPct, e.isTanking
-                Row_OnEnter(row)
+                NS.Fn.Row_OnEnter(row)
             else
                 row.tipValue, row.tipPct, row.tipRaw, row.tipTank = e.value, e.pct, e.rawPct, e.isTanking
             end
@@ -1620,7 +1699,7 @@ local function Render()
             row.entry = nil
             if hoveredRow == row then
                 hoveredRow = nil
-                HideTooltip()
+                NS.Fn.HideTooltip()
             end
             if row:IsShown() then
                 row:Hide()
@@ -1633,7 +1712,7 @@ local function Render()
             row.entry = nil
             if hoveredRow == row then
                 hoveredRow = nil
-                HideTooltip()
+                NS.Fn.HideTooltip()
             end
             row:Hide()
         end
@@ -1645,7 +1724,7 @@ end
 ----------------------------------------------------------------------
 
 -- Always stored as the window's top-left corner so minimizing collapses upward.
-local function SavePosition()
+function NS.Fn.SavePosition()
     local f = ui.frame
     local left, top = f:GetLeft(), f:GetTop()
     if not left or not top then
@@ -1656,7 +1735,7 @@ local function SavePosition()
     f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
 end
 
-local function RestorePosition()
+function NS.Fn.RestorePosition()
     local f = ui.frame
     local p = DB.point
     f:SetSize(DB.width, DB.height)
@@ -1664,14 +1743,14 @@ local function RestorePosition()
     f:SetPoint(p[1] or "CENTER", UIParent, p[2] or "CENTER", p[3] or 0, p[4] or 0)
 end
 
-local function ShouldShow()
+function NS.Fn.ShouldShow()
     if DB.hidden then
         return false
     end
     if testMode then
         return true
     end
-    if not IsRosterAllowed() then
+    if not NS.Fn.IsRosterAllowed() then
         return false
     end
     if DB.hideOutOfCombat and not inCombat then
@@ -1688,7 +1767,7 @@ function NS.UpdateVisibility()
         return
     end
     local frame = ui.frame
-    if ShouldShow() then
+    if NS.Fn.ShouldShow() then
         if not frame:IsShown() then
             frame:Show()
         end
@@ -1702,7 +1781,7 @@ function NS.UpdateVisibility()
     end
 end
 
-local function IsTopLeftAnchored(f)
+function NS.Fn.IsTopLeftAnchored(f)
     local point, relativeTo, relativePoint = f:GetPoint(1)
     if point ~= "TOPLEFT" or relativePoint ~= "BOTTOMLEFT" then
         return false
@@ -1715,15 +1794,15 @@ end
 
 -- Re-anchor once so minimize collapses upward. Repeating this on every
 -- settings change walks the window because GetLeft/GetTop shift with scale.
-local function EnsureTopLeftAnchor()
+function NS.Fn.EnsureTopLeftAnchor()
     local f = ui.frame
-    if IsTopLeftAnchored(f) then
+    if NS.Fn.IsTopLeftAnchored(f) then
         return
     end
-    SavePosition()
+    NS.Fn.SavePosition()
 end
 
-local function UpdateGrip()
+function NS.Fn.UpdateGrip()
     local show = not DB.locked and not DB.minimized
     if show then
         if not ui.grip:IsShown() then
@@ -1734,9 +1813,9 @@ local function UpdateGrip()
     end
 end
 
-local function ApplyMinimized()
+function NS.Fn.ApplyMinimized()
     local f = ui.frame
-    EnsureTopLeftAnchor()
+    NS.Fn.EnsureTopLeftAnchor()
     local btn = ui.minimizeBtn
     local minimized = DB.minimized and true or false
     if ui.minState ~= minimized then
@@ -1758,14 +1837,14 @@ local function ApplyMinimized()
             ui.menuBtn.icon:SetVertexColor(1, 0.86, 0.18, 1)
         end
     end
-    local wantH = minimized and FRAME_CHROME or DB.height
+    local wantH = minimized and C.FRAME_CHROME or DB.height
     if abs((f:GetHeight() or 0) - wantH) > 0.5 then
         f:SetHeight(wantH)
     end
-    UpdateGrip()
+    NS.Fn.UpdateGrip()
 end
 
-local function UpdateModeButton()
+function NS.Fn.UpdateModeButton()
     if not ui.modeBtn then
         return
     end
@@ -1776,7 +1855,7 @@ local function UpdateModeButton()
     end
 end
 
-local function SetTargetLabel(text)
+function NS.Fn.SetTargetLabel(text)
     if ui.targetLabel ~= text then
         ui.targetLabel = text
         ui.targetText:SetText(text)
@@ -1794,14 +1873,14 @@ function NS.ApplySettings()
     if NS.EnsureDefaults then
         NS.EnsureDefaults(DB)
     end
-    SanitizeDB()
+    NS.Fn.SanitizeDB()
     local f = ui.frame
     ui.applying = true
     if ui.appliedScale ~= DB.scale then
         local prevScale = ui.appliedScale
         f:SetScale(DB.scale)
         ui.appliedScale = DB.scale
-        if prevScale and prevScale > 0 and IsTopLeftAnchored(f) and type(DB.point) == "table" and type(DB.point[3]) == "number" and type(DB.point[4]) == "number" then
+        if prevScale and prevScale > 0 and NS.Fn.IsTopLeftAnchored(f) and type(DB.point) == "table" and type(DB.point[3]) == "number" and type(DB.point[4]) == "number" then
             local ratio = prevScale / DB.scale
             local newX = DB.point[3] * ratio
             local newY = DB.point[4] * ratio
@@ -1815,14 +1894,14 @@ function NS.ApplySettings()
     if abs((f:GetWidth() or 0) - DB.width) > 0.5 then
         f:SetWidth(DB.width)
     end
-    ApplyMinimized()
+    NS.Fn.ApplyMinimized()
     ui.applying = false
-    UpdateModeButton()
-    ApplyAllRowChrome()
+    NS.Fn.UpdateModeButton()
+    NS.Fn.ApplyAllRowChrome()
     if DB.minimized then
         ui.layoutH = nil
     else
-        LayoutRows()
+        NS.Fn.LayoutRows()
     end
     if ui.menu and ui.appliedMenuScale ~= DB.scale then
         ui.menu:SetScale(DB.scale)
@@ -1849,21 +1928,21 @@ function NS.ApplySettings()
         return
     end
     NS.UpdateVisibility()
-    CheckWarning()
+    NS.Fn.CheckWarning()
     if f:IsShown() and not DB.minimized then
-        Render()
+        NS.Fn.Render()
     end
-    SyncDriver()
+    NS.Fn.SyncDriver()
 end
 
 function NS.SetMode(mode)
     local newMode = (mode == "focus") and "focus" or "target"
     if DB.mode == newMode then
-        UpdateModeButton()
+        NS.Fn.UpdateModeButton()
         return
     end
     DB.mode = newMode
-    UpdateModeButton()
+    NS.Fn.UpdateModeButton()
     NS.Update()
 end
 
@@ -1873,7 +1952,7 @@ function NS.SetLocked(locked)
     if core and core.NoteLock then
         core:NoteLock("threat", DB.locked)
     end
-    UpdateGrip()
+    NS.Fn.UpdateGrip()
     if NS.RefreshOptions then
         NS.RefreshOptions()
     end
@@ -1888,34 +1967,34 @@ function NS.ToggleMinimized()
     DB.minimized = not DB.minimized
     ui.layoutH = nil
     ui.applying = true
-    ApplyMinimized()
+    NS.Fn.ApplyMinimized()
     ui.applying = false
     if not DB.minimized then
-        LayoutRows()
-        Render()
+        NS.Fn.LayoutRows()
+        NS.Fn.Render()
     end
 end
 
 function NS.SetHidden(hidden)
     DB.hidden = hidden and true or false
     if DB.hidden then
-        local combat = PlayerInCombat()
+        local combat = NS.Fn.PlayerInCombat()
         if combat ~= nil then
             inCombat = combat
         end
         NS.UpdateVisibility()
-        SyncDriver()
+        NS.Fn.SyncDriver()
         if NS.RefreshOptions then
             NS.RefreshOptions()
         end
-        NS.Print("Window hidden. Use /xtm show or the settings window to show it again.")
+        NS.Print("Window hidden. Use /xthreat show or the settings window to show it again.")
     else
         NS.Update()
         if NS.RefreshOptions then
             NS.RefreshOptions()
         end
         if not ui.frame:IsShown() then
-            NS.Print("Window enabled, but one of your settings is hiding it right now (combat, group or threat). Type /xtm to change that.")
+            NS.Print("Window enabled, but one of your settings is hiding it right now (combat, group or threat). Type /xthreat to change that.")
         end
     end
 end
@@ -1926,7 +2005,7 @@ function NS.SetTestMode(on)
     if testMode then
         DB.hidden = false
     else
-        ClearData()
+        NS.Fn.ClearData()
         testPlayerName = nil
         testPlayerClass = nil
     end
@@ -1946,7 +2025,7 @@ end
 
 function NS.ResetPosition()
     NS.ResetLayout()
-    RestorePosition()
+    NS.Fn.RestorePosition()
     NS.ApplySettings()
     if NS.RefreshOptions then
         NS.RefreshOptions()
@@ -1958,8 +2037,8 @@ function NS.ResetAllSettings()
     if NS.ResetDefaults then
         NS.ResetDefaults()
     end
-    SanitizeDB()
-    RestorePosition()
+    NS.Fn.SanitizeDB()
+    NS.Fn.RestorePosition()
     NS.ApplySettings()
     if NS.RefreshOptions then
         NS.RefreshOptions()
@@ -1971,7 +2050,7 @@ end
 -- Aggro warning
 ----------------------------------------------------------------------
 
-local function ActingAsTank()
+function NS.Fn.ActingAsTank()
     local mode = DB.roleMode
     if mode == "tank" then
         return true
@@ -1981,7 +2060,7 @@ local function ActingAsTank()
     end
     if UnitGroupRolesAssigned then
         local ok, role = pcall(UnitGroupRolesAssigned, "player")
-        if ok and not IsSecret(role) then
+        if ok and not NS.Fn.IsSecret(role) then
             if role == "TANK" then
                 return true
             end
@@ -1992,14 +2071,14 @@ local function ActingAsTank()
     end
     if GetPartyAssignment then
         local ok, assigned = pcall(GetPartyAssignment, "MAINTANK", "player")
-        if ok and not IsSecret(assigned) and assigned then
+        if ok and not NS.Fn.IsSecret(assigned) and assigned then
             return true
         end
     end
     return false
 end
 
-local function PlayWarning()
+function NS.Fn.PlayWarning()
     local id = (SOUNDKIT and SOUNDKIT.RAID_WARNING) or 8959
     if pcall(PlaySound, id, "Master") then
         return
@@ -2007,14 +2086,14 @@ local function PlayWarning()
     pcall(PlaySound, id)
 end
 
-NS.TestWarningSound = PlayWarning
+NS.TestWarningSound = NS.Fn.PlayWarning
 
-local function WarningSource(tank)
+function NS.Fn.WarningSource(tank)
     if not DB.warnEnabled then
         return nil
     end
     if tank == nil then
-        tank = ActingAsTank()
+        tank = NS.Fn.ActingAsTank()
     end
     if tank then
         local rival
@@ -2026,7 +2105,7 @@ local function WarningSource(tank)
                 if entry.isTanking then
                     return entry
                 end
-                local pct = PlainPct(entry)
+                local pct = NS.Fn.PlainPct(entry)
                 if pct and pct >= (DB.warnThreshold or 90) and (not rivalPct or pct > rivalPct) then
                     rival = entry
                     rivalPct = pct
@@ -2049,8 +2128,8 @@ local function WarningSource(tank)
         if not best then
             best = petEntry
         else
-            local petPct = PlainPct(petEntry)
-            local bestPct = PlainPct(best)
+            local petPct = NS.Fn.PlainPct(petEntry)
+            local bestPct = NS.Fn.PlainPct(best)
             if petPct ~= nil and bestPct ~= nil then
                 if petPct > bestPct then
                     best = petEntry
@@ -2067,7 +2146,7 @@ local function WarningSource(tank)
     return best
 end
 
-local function PaintTitle(state)
+function NS.Fn.PaintTitle(state)
     if ui.titleState == state then
         return
     end
@@ -2081,15 +2160,15 @@ local function PaintTitle(state)
     end
 end
 
-function CheckWarning()
+function NS.Fn.CheckWarning()
     if not ui.title then
         return
     end
-    local tank = ActingAsTank()
-    local me = WarningSource(tank)
+    local tank = NS.Fn.ActingAsTank()
+    local me = NS.Fn.WarningSource(tank)
     local hot = false
     local warm = false
-    local pct = PlainPct(me)
+    local pct = NS.Fn.PlainPct(me)
     local threshold = DB.warnThreshold or 90
     if me and pct == nil then
         -- Status 1 is the client's "about to pull" state. The percent slider
@@ -2103,7 +2182,7 @@ function CheckWarning()
             if not warned then
                 warned = true
                 if not testMode and DB.warnSound ~= false then
-                    PlayWarning()
+                    NS.Fn.PlayWarning()
                 end
             end
         else
@@ -2117,7 +2196,7 @@ function CheckWarning()
                 warned = true
                 -- Test mode still turns the title red. The sound is reserved for a real fight.
                 if not testMode and DB.warnSound ~= false then
-                    PlayWarning()
+                    NS.Fn.PlayWarning()
                 end
             end
         else
@@ -2130,13 +2209,13 @@ function CheckWarning()
         end
     end
     if DB.warnVisual == false then
-        PaintTitle("ok")
+        NS.Fn.PaintTitle("ok")
     elseif hot then
-        PaintTitle("hot")
+        NS.Fn.PaintTitle("hot")
     elseif warm then
-        PaintTitle("warm")
+        NS.Fn.PaintTitle("warm")
     else
-        PaintTitle("ok")
+        NS.Fn.PaintTitle("ok")
     end
 end
 
@@ -2144,46 +2223,44 @@ end
 -- Update
 ----------------------------------------------------------------------
 
-local function DoUpdate()
-    local combat = PlayerInCombat()
+function NS.Fn.DoUpdate()
+    local combat = NS.Fn.PlayerInCombat()
     if combat ~= nil then
         inCombat = combat
     end
-    RefreshRoster()
+    NS.Fn.RefreshRoster()
 
     if testMode then
-        BuildTestData()
+        NS.Fn.BuildTestData()
         lastMobGUID = nil
         lastMobName = "Training Dummy"
-        SetTargetLabel(lastMobName)
+        NS.Fn.SetTargetLabel(lastMobName)
     else
-        local groupOk = IsRosterAllowed()
+        local groupOk = NS.Fn.IsRosterAllowed()
         local canShow = not DB.hidden and groupOk and (not DB.hideOutOfCombat or inCombat)
         local warnActive = DB.warnEnabled and inCombat and groupOk
         if not canShow and not warnActive then
             if lastMobGUID or #data > 0 or playerEntry or petEntry then
-                ClearData()
+                NS.Fn.ClearData()
             end
             lastMobGUID = nil
             lastMobName = nil
             warned = false
-            SetTargetLabel("")
+            NS.Fn.SetTargetLabel("")
             NS.UpdateVisibility()
-            CheckWarning()
+            NS.Fn.CheckWarning()
             return
         end
-        local mob = GetMobUnit()
+        local mob = NS.Fn.GetMobUnit()
         if mob then
-            local guid = PlainGuid(mob)
+            local guid = NS.Fn.PlainGuid(mob)
             if not guid then
-                guid = "token:" .. tostring(mob)
+                -- Reuse preallocated token strings; never concatenate per scan.
+                guid = NS.Data.MOB_TOKEN_GUID[mob] or NS.Data.MOB_TOKEN_GUID.target
             end
             if guid ~= lastMobGUID then
                 -- New mob: drop TPS samples so the previous fight's rate never bleeds in.
-                for unit, sample in pairs(threatRate) do
-                    ReleaseToPool(ratePool, sample, RATE_POOL_CAP)
-                    threatRate[unit] = nil
-                end
+                NS.Fn.ClearThreatRates()
                 lastMobGUID = guid
                 warned = false
                 lastMobName = nil
@@ -2191,11 +2268,11 @@ local function DoUpdate()
             local barsHidden = DB.hidden or (DB.minimized and not DB.onlyWithThreat)
             if barsHidden and not warnActive then
                 if #data > 0 or playerEntry or petEntry then
-                    ClearData()
+                    NS.Fn.ClearData()
                 end
             else
-                local playerOnly = barsHidden and warnActive and not ActingAsTank()
-                CollectThreat(mob, playerOnly)
+                local playerOnly = barsHidden and warnActive and not NS.Fn.ActingAsTank()
+                NS.Fn.CollectThreat(mob, playerOnly)
             end
             local name
             if UnitName then
@@ -2204,7 +2281,7 @@ local function DoUpdate()
                     name = nameResult
                 end
             end
-            if IsSecret(name) then
+            if NS.Fn.IsSecret(name) then
                 lastMobName = nil
                 ui.targetLabel = nil
                 pcall(ui.targetText.SetText, ui.targetText, name)
@@ -2214,24 +2291,24 @@ local function DoUpdate()
                 end
                 if name ~= lastMobName then
                     lastMobName = name
-                    SetTargetLabel(name)
+                    NS.Fn.SetTargetLabel(name)
                 end
             end
         else
             if lastMobGUID or #data > 0 or playerEntry or petEntry then
-                ClearData()
+                NS.Fn.ClearData()
             end
             lastMobGUID = nil
             lastMobName = nil
-            SetTargetLabel("")
+            NS.Fn.SetTargetLabel("")
         end
     end
 
     NS.UpdateVisibility()
     if ui.frame:IsShown() and not DB.minimized then
-        Render()
+        NS.Fn.Render()
     end
-    CheckWarning()
+    NS.Fn.CheckWarning()
 end
 
 function NS.Update()
@@ -2244,7 +2321,7 @@ function NS.Update()
     end
     updating = true
     threatDirty = false
-    local ok, err = pcall(DoUpdate)
+    local ok, err = pcall(NS.Fn.DoUpdate)
     updating = false
     if ok then
         scriptError = false
@@ -2253,14 +2330,13 @@ function NS.Update()
         NS.Print("Hit an error and kept running (" .. tostring(err) .. "). If the bars look wrong, type /reload.")
     end
     tickElapsed = 0
-    if SyncDriver then
-        SyncDriver(true)
-    end
+    NS.Fn.SyncDriver(true)
 end
 
 -- Coalesce bursty threat events so we refresh quickly without scanning
--- on every single UNIT_THREAT_* fire.
-function RequestUpdate(immediate)
+-- on every single UNIT_THREAT_* fire. Out of combat never keeps an OnUpdate
+-- ticker: flush immediately (or on the next event).
+function NS.Fn.RequestUpdate(immediate)
     if not ui.frame then
         return
     end
@@ -2268,7 +2344,7 @@ function RequestUpdate(immediate)
         threatDirty = true
         return
     end
-    if immediate or tickElapsed >= EVENT_THROTTLE then
+    if immediate or not inCombat or tickElapsed >= C.EVENT_THROTTLE then
         NS.Update()
         return
     end
@@ -2276,7 +2352,7 @@ function RequestUpdate(immediate)
         return
     end
     threatDirty = true
-    SyncDriver()
+    NS.Fn.SyncDriver()
 end
 
 ----------------------------------------------------------------------
@@ -2315,7 +2391,7 @@ local MENU_ITEMS = {
     },
 }
 
-local function BuildMenuItems()
+function NS.Fn.BuildMenuItems()
     MENU_ITEMS[1].checked = DB.mode == "target"
     MENU_ITEMS[2].checked = DB.mode == "focus"
     MENU_ITEMS[4].text = testMode and "Stop Test Mode" or "Test Mode"
@@ -2323,7 +2399,7 @@ local function BuildMenuItems()
     return MENU_ITEMS
 end
 
-local function Menu_OnEvent(self, _, button)
+function NS.Fn.Menu_OnEvent(self, _, button)
     if button == "RightButton" and ui.titleBar and ui.titleBar:IsMouseOver() then
         return
     end
@@ -2332,18 +2408,27 @@ local function Menu_OnEvent(self, _, button)
     end
 end
 
-local function Menu_OnUpdate(self, elapsed)
+function NS.Fn.Menu_OnUpdate(self, elapsed)
+    if NS.Fn.IsSecret(elapsed) or type(elapsed) ~= "number" then
+        return
+    end
+    self._checkAccum = (self._checkAccum or 0) + elapsed
+    if self._checkAccum < 0.05 then
+        return
+    end
+    local dt = self._checkAccum
+    self._checkAccum = 0
     if self:IsMouseOver() or ui.menuBtn:IsMouseOver() then
         self.idle = 0
         return
     end
-    self.idle = (self.idle or 0) + elapsed
+    self.idle = (self.idle or 0) + dt
     if self.idle > 3 then
         self:Hide()
     end
 end
 
-local function CreateMenuButton(menu)
+function NS.Fn.CreateMenuButton(menu)
     local b = CreateFrame("Button", nil, menu)
     b:SetHeight(18)
 
@@ -2353,7 +2438,7 @@ local function CreateMenuButton(menu)
     hl:SetVertexColor(1, 0.82, 0, 0.15)
 
     b.check = b:CreateTexture(nil, "ARTWORK")
-    b.check:SetTexture(CHECK_TEXTURE)
+    b.check:SetTexture(NS.Data.CHECK_TEXTURE)
     b.check:SetSize(16, 16)
     b.check:SetPoint("LEFT", 2, 0)
 
@@ -2379,16 +2464,16 @@ local function CreateMenuButton(menu)
     return b
 end
 
-local function ShowMenu()
+function NS.Fn.ShowMenu()
     local menu = ui.menu
     if menu:IsShown() then
         menu:Hide()
         return
     end
-    local items = BuildMenuItems()
+    local items = NS.Fn.BuildMenuItems()
     local y = -6
     for i, item in ipairs(items) do
-        local b = menu.buttons[i] or CreateMenuButton(menu)
+        local b = menu.buttons[i] or NS.Fn.CreateMenuButton(menu)
         menu.buttons[i] = b
         b:ClearAllPoints()
         b:SetPoint("TOPLEFT", menu, "TOPLEFT", 4, y)
@@ -2427,22 +2512,27 @@ local function ShowMenu()
     menu:Show()
 end
 
-local function CreateMenu()
+function NS.Fn.CreateMenu()
     local menu = CreateFrame("Frame", "XiusThreatMeterMenu", UIParent, TEMPLATE)
     menu:SetFrameStrata("DIALOG")
     menu:SetClampedToScreen(true)
     menu:EnableMouse(true)
-    NS.ApplyBackdrop(menu, NS.BACKDROP_MENU, COLOR.menuBg, NS.HUD_BORDER)
+    if not (NS.ApplyDarkBackdrop and NS.ApplyDarkBackdrop(menu, true)) then
+        NS.ApplyBackdrop(menu, NS.BACKDROP_MENU, COLOR.menuBg, NS.HUD_BORDER)
+    end
     menu.buttons = {}
     menu:Hide()
     menu:SetScript("OnShow", function(self)
+        self.idle = 0
+        self._checkAccum = 0
+        self:SetScript("OnUpdate", NS.Fn.Menu_OnUpdate)
         pcall(self.RegisterEvent, self, "GLOBAL_MOUSE_DOWN")
     end)
     menu:SetScript("OnHide", function(self)
+        self:SetScript("OnUpdate", nil)
         pcall(self.UnregisterEvent, self, "GLOBAL_MOUSE_DOWN")
     end)
-    menu:SetScript("OnEvent", Menu_OnEvent)
-    menu:SetScript("OnUpdate", Menu_OnUpdate)
+    menu:SetScript("OnEvent", NS.Fn.Menu_OnEvent)
     ui.menu = menu
 end
 
@@ -2450,9 +2540,9 @@ end
 -- Window construction
 ----------------------------------------------------------------------
 
-local function CreateHeaderButton(parent, kind)
+function NS.Fn.CreateHeaderButton(parent, kind)
     local b = CreateFrame("Button", nil, parent, TEMPLATE)
-    b:SetSize(BUTTON_SIZE, BUTTON_SIZE)
+    b:SetSize(C.BUTTON_SIZE, C.BUTTON_SIZE)
     NS.StyleHeaderButton(b, kind)
 
     b:SetScript("OnMouseDown", function(self)
@@ -2471,92 +2561,92 @@ local function CreateHeaderButton(parent, kind)
     end)
     b:SetScript("OnEnter", function(self)
         if self.tipTitle then
-            ShowTooltip(self, self.tipTitle, self.tipText)
+            NS.Fn.ShowTooltip(self, self.tipTitle, self.tipText)
         end
     end)
-    b:SetScript("OnLeave", HideTooltip)
+    b:SetScript("OnLeave", NS.Fn.HideTooltip)
     return b
 end
 
-local function TitleBar_OnDragStart()
+function NS.Fn.TitleBar_OnDragStart()
     if not DB.locked then
         ui.moving = true
         ui.frame:StartMoving()
     end
 end
 
-local function TitleBar_OnDragStop()
+function NS.Fn.TitleBar_OnDragStop()
     if not ui.moving then
         return
     end
     ui.moving = false
     ui.frame:StopMovingOrSizing()
-    SavePosition()
+    NS.Fn.SavePosition()
 end
 
-local function Grip_OnMouseDown(self, button)
+function NS.Fn.Grip_OnMouseDown(self, button)
     if button == "LeftButton" and not DB.locked and not DB.minimized then
         ui.frame:StartSizing("BOTTOMRIGHT")
         ui.sizing = true
     end
 end
 
-local function Grip_OnMouseUp()
+function NS.Fn.Grip_OnMouseUp()
     if not ui.sizing then
         return
     end
     ui.sizing = false
     ui.frame:StopMovingOrSizing()
-    local w = ClampDB(floor((ui.frame:GetWidth() or DB.width) + 0.5), MIN_WIDTH, MAX_WIDTH, DB.width)
-    local h = ClampDB(floor((ui.frame:GetHeight() or DB.height) + 0.5), MIN_HEIGHT, MAX_HEIGHT, DB.height)
+    local w = NS.Fn.ClampDB(floor((ui.frame:GetWidth() or DB.width) + 0.5), C.MIN_WIDTH, C.MAX_WIDTH, DB.width)
+    local h = NS.Fn.ClampDB(floor((ui.frame:GetHeight() or DB.height) + 0.5), C.MIN_HEIGHT, C.MAX_HEIGHT, DB.height)
     DB.width = w
     DB.height = h
     ui.frame:SetSize(w, h)
-    SavePosition()
-    LayoutRows()
-    Render()
+    NS.Fn.SavePosition()
+    NS.Fn.LayoutRows()
+    NS.Fn.Render()
     if NS.RefreshOptions then
         NS.RefreshOptions()
     end
 end
 
-local function CreateWindow()
+function NS.Fn.CreateWindow()
     local f = CreateFrame("Frame", "XiusThreatMeterFrame", UIParent, TEMPLATE)
     f:SetFrameStrata("MEDIUM")
     f:SetMovable(true)
     f:SetResizable(true)
     f:SetClampedToScreen(true)
     if f.SetResizeBounds then
-        f:SetResizeBounds(MIN_WIDTH, MIN_HEIGHT, MAX_WIDTH, MAX_HEIGHT)
+        f:SetResizeBounds(C.MIN_WIDTH, C.MIN_HEIGHT, C.MAX_WIDTH, C.MAX_HEIGHT)
     else
         if f.SetMinResize then
-            f:SetMinResize(MIN_WIDTH, MIN_HEIGHT)
+            f:SetMinResize(C.MIN_WIDTH, C.MIN_HEIGHT)
         end
         if f.SetMaxResize then
-            f:SetMaxResize(MAX_WIDTH, MAX_HEIGHT)
+            f:SetMaxResize(C.MAX_WIDTH, C.MAX_HEIGHT)
         end
     end
-    NS.CreateWindowBackground(f, TITLE_HEIGHT)
+    NS.CreateWindowBackground(f, C.TITLE_HEIGHT)
     NS.ApplyHudChrome(f)
     f:SetSize(DB.width, DB.height)
     ui.frame = f
 
     -- Rounded gold header sits on the top edge. The body below it stays black.
-    local titleBar = NS.CreateTitleBar(f, TITLE_HEIGHT)
+    local titleBar = NS.CreateTitleBar(f, C.TITLE_HEIGHT)
     titleBar:EnableMouse(true)
     titleBar:RegisterForDrag("LeftButton")
-    titleBar:SetScript("OnDragStart", TitleBar_OnDragStart)
-    titleBar:SetScript("OnDragStop", TitleBar_OnDragStop)
+    titleBar:SetScript("OnDragStart", NS.Fn.TitleBar_OnDragStart)
+    titleBar:SetScript("OnDragStop", NS.Fn.TitleBar_OnDragStop)
     titleBar:SetScript("OnMouseUp", function(_, button)
         if button == "RightButton" then
-            ShowMenu()
+            NS.Fn.ShowMenu()
         end
     end)
     ui.titleBar = titleBar
 
     -- Collapse arrow sits on the title baseline, same gold as "Threat".
-    local menuBtn = CreateHeaderButton(titleBar, "dark")
-    menuBtn:SetPoint("LEFT", titleBar, "LEFT", SIDE_PAD, 0)
+    local menuBtn = NS.Fn.CreateHeaderButton(titleBar, "dark")
+    menuBtn:SetPoint("LEFT", titleBar, "LEFT", C.SIDE_PAD, 0)
     menuBtn.icon = menuBtn:CreateTexture(nil, "ARTWORK")
     menuBtn.icon:SetSize(16, 16)
     menuBtn.icon:SetPoint("CENTER", menuBtn, "CENTER", 0, 0)
@@ -2564,16 +2654,16 @@ local function CreateWindow()
     menuBtn.icon:SetVertexColor(1, 0.86, 0.18, 1)
     menuBtn.tipTitle = "Threat Meter"
     menuBtn.tipText = "Choose what to track and open window options."
-    menuBtn:SetScript("OnClick", ShowMenu)
+    menuBtn:SetScript("OnClick", NS.Fn.ShowMenu)
     menuBtn:SetScript("OnEnter", function(self)
-        ShowTooltip(self, self.tipTitle, self.tipText)
+        NS.Fn.ShowTooltip(self, self.tipTitle, self.tipText)
     end)
-    menuBtn:SetScript("OnLeave", HideTooltip)
+    menuBtn:SetScript("OnLeave", NS.Fn.HideTooltip)
     ui.menuBtn = menuBtn
 
     -- Minimize button (far right): crimson button with a gold underscore at the bottom.
-    local minimizeBtn = CreateHeaderButton(titleBar, "red")
-    minimizeBtn:SetPoint("RIGHT", titleBar, "RIGHT", -SIDE_PAD, 0)
+    local minimizeBtn = NS.Fn.CreateHeaderButton(titleBar, "red")
+    minimizeBtn:SetPoint("RIGHT", titleBar, "RIGHT", -C.SIDE_PAD, 0)
     minimizeBtn.lockIcon = true
     minimizeBtn.topLight = minimizeBtn:CreateTexture(nil, "ARTWORK", nil, 0)
     minimizeBtn.topLight:SetPoint("TOPLEFT", minimizeBtn, "TOPLEFT", 3, -3)
@@ -2593,8 +2683,8 @@ local function CreateWindow()
     ui.minimizeBtn = minimizeBtn
 
     -- Settings button
-    local gearBtn = CreateHeaderButton(titleBar, "bronze")
-    gearBtn:SetPoint("RIGHT", minimizeBtn, "LEFT", -BUTTON_GAP, 0)
+    local gearBtn = NS.Fn.CreateHeaderButton(titleBar, "bronze")
+    gearBtn:SetPoint("RIGHT", minimizeBtn, "LEFT", -C.BUTTON_GAP, 0)
     gearBtn.icon = NS.CreateGearGlyph(gearBtn)
     gearBtn.tipTitle = "Settings"
     gearBtn.tipText = "Open the threat meter settings."
@@ -2606,8 +2696,8 @@ local function CreateWindow()
     ui.gearBtn = gearBtn
 
     -- Target / focus mode button
-    local modeBtn = CreateHeaderButton(titleBar, "bronze")
-    modeBtn:SetPoint("RIGHT", gearBtn, "LEFT", -BUTTON_GAP, 0)
+    local modeBtn = NS.Fn.CreateHeaderButton(titleBar, "bronze")
+    modeBtn:SetPoint("RIGHT", gearBtn, "LEFT", -C.BUTTON_GAP, 0)
     modeBtn.icon = modeBtn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     modeBtn.icon:SetTextColor(COLOR.gold[1], COLOR.gold[2], COLOR.gold[3])
     modeBtn.icon:SetShadowColor(0, 0, 0, 0.9)
@@ -2641,8 +2731,8 @@ local function CreateWindow()
 
     -- Bar area
     local body = CreateFrame("Frame", nil, f)
-    body:SetPoint("TOPLEFT", f, "TOPLEFT", HUD_INSET, -TITLE_HEIGHT)
-    body:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -HUD_INSET, HUD_INSET)
+    body:SetPoint("TOPLEFT", f, "TOPLEFT", C.HUD_INSET, -C.TITLE_HEIGHT)
+    body:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -C.HUD_INSET, C.HUD_INSET)
     if body.SetClipsChildren then
         body:SetClipsChildren(true)
     end
@@ -2657,32 +2747,39 @@ local function CreateWindow()
     grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
     grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
     grip:SetAlpha(0.6)
-    grip:SetScript("OnMouseDown", Grip_OnMouseDown)
-    grip:SetScript("OnMouseUp", Grip_OnMouseUp)
+    grip:SetScript("OnMouseDown", NS.Fn.Grip_OnMouseDown)
+    grip:SetScript("OnMouseUp", NS.Fn.Grip_OnMouseUp)
     ui.grip = grip
 
     f:SetScript("OnSizeChanged", function()
         if ui.applying or not ui.body or DB.minimized then
             return
         end
-        LayoutRows()
-        Render()
+        NS.Fn.LayoutRows()
+        NS.Fn.Render()
     end)
     f:SetScript("OnHide", function()
         if ui.moving then
-            TitleBar_OnDragStop()
+            NS.Fn.TitleBar_OnDragStop()
         end
         if ui.sizing then
-            Grip_OnMouseUp()
+            NS.Fn.Grip_OnMouseUp()
         end
         if hoveredRow then
             hoveredRow = nil
-            HideTooltip()
+            NS.Fn.HideTooltip()
         end
     end)
 
-    CreateMenu()
-    RestorePosition()
+    NS.Fn.CreateMenu()
+    -- Pre-create the full bar pool out of combat so UNIT_THREAT_* never
+    -- allocates frames during heavy AoE.
+    for i = 1, C.MAX_ROWS do
+        if not ui.rows[i] then
+            NS.Fn.CreateRow(i)
+        end
+    end
+    NS.Fn.RestorePosition()
     NS.ApplySettings()
     local core = _G.XiusCore
     if core and core.RegisterMover then
@@ -2694,18 +2791,21 @@ end
 
 ----------------------------------------------------------------------
 -- Driver
--- Threat events set a dirty flag and refresh after EVENT_THROTTLE.
--- Combat also keeps a COMBAT_REFRESH safety poll (threat can change
--- without a client event). Out of combat the OnUpdate script is
--- removed unless the window is shown with a live mob or test mode.
+-- Threat events set a dirty flag; combat OnUpdate paints at C.RENDER_INTERVAL
+-- (~18 FPS) and keeps a C.COMBAT_REFRESH safety poll. Out of combat the
+-- OnUpdate script is always removed — target/threat events call Update
+-- directly. No COMBAT_LOG_EVENT_UNFILTERED handler on purpose.
 ----------------------------------------------------------------------
 
 local driver = CreateFrame("Frame")
-local pollInterval = IDLE_REFRESH
+local pollInterval = C.COMBAT_REFRESH
 
-local function OnUpdate(_, elapsed)
+function NS.Fn.OnUpdate(_, elapsed)
+    if NS.Fn.IsSecret(elapsed) or type(elapsed) ~= "number" then
+        return
+    end
     tickElapsed = tickElapsed + elapsed
-    if threatDirty and tickElapsed >= EVENT_THROTTLE then
+    if threatDirty and tickElapsed >= C.RENDER_INTERVAL then
         NS.Update()
         return
     end
@@ -2716,60 +2816,48 @@ local function OnUpdate(_, elapsed)
     NS.Update()
 end
 
-local function StopDriver()
+function NS.Fn.StopDriver()
     if usingOnUpdate then
         usingOnUpdate = false
         driver:SetScript("OnUpdate", nil)
     end
 end
 
-local function StartDriver(interval)
-    pollInterval = interval
+function NS.Fn.StartDriver(interval)
+    pollInterval = interval or C.COMBAT_REFRESH
     if not usingOnUpdate then
         usingOnUpdate = true
-        driver:SetScript("OnUpdate", OnUpdate)
+        driver:SetScript("OnUpdate", NS.Fn.OnUpdate)
     end
 end
 
-function SyncDriver(skipCombatRefresh)
+function NS.Fn.SyncDriver(skipCombatRefresh)
     if not ui.frame or not DB then
         return
     end
     if not skipCombatRefresh then
-        local combat = PlayerInCombat()
+        local combat = NS.Fn.PlayerInCombat()
         if combat ~= nil then
             inCombat = combat
         end
     end
-    RefreshRoster()
-    if DB.hidden then
-        if DB.warnEnabled and inCombat and not testMode then
-            StartDriver(COMBAT_REFRESH)
-        else
-            threatDirty = false
-            StopDriver()
-        end
-        return
-    end
+    NS.Fn.RefreshRoster()
     if testMode then
-        StartDriver(TEST_REFRESH)
+        NS.Fn.StartDriver(C.TEST_REFRESH)
         return
     end
+    -- Combat only: coalesced redraw + quiet-fight safety poll.
     if inCombat then
-        StartDriver(COMBAT_REFRESH)
+        if DB.hidden and not DB.warnEnabled then
+            threatDirty = false
+            NS.Fn.StopDriver()
+            return
+        end
+        NS.Fn.StartDriver(C.COMBAT_REFRESH)
         return
     end
-    -- Out of combat: only poll while a hostile target/focus is up and the
-    -- window is allowed to show (including waiting for threat to appear).
-    if not DB.hideOutOfCombat and IsRosterAllowed() and GetMobUnit() then
-        StartDriver(IDLE_REFRESH)
-        return
-    end
-    if threatDirty then
-        StartDriver(EVENT_THROTTLE)
-        return
-    end
-    StopDriver()
+    -- Out of combat: never leave an OnUpdate ticker running.
+    NS.Fn.StopDriver()
 end
 
 local EVENTS = {
@@ -2792,7 +2880,7 @@ driver:SetScript("OnEvent", function(self, event, arg1)
         if arg1 == ADDON then
             NS.InitDB()
             DB = NS.db
-            SanitizeDB()
+            NS.Fn.SanitizeDB()
             self:UnregisterEvent("ADDON_LOADED")
         end
         return
@@ -2803,12 +2891,12 @@ driver:SetScript("OnEvent", function(self, event, arg1)
             NS.InitDB()
             DB = NS.db
         end
-        SanitizeDB()
-        local combat = PlayerInCombat()
+        NS.Fn.SanitizeDB()
+        local combat = NS.Fn.PlayerInCombat()
         if combat ~= nil then
             inCombat = combat
         end
-        CreateWindow()
+        NS.Fn.CreateWindow()
         if NS.InitAbilityThreat then
             NS.InitAbilityThreat()
         end
@@ -2818,7 +2906,7 @@ driver:SetScript("OnEvent", function(self, event, arg1)
         if not (self.RegisterUnitEvent and pcall(self.RegisterUnitEvent, self, "UNIT_TARGET", "player", "target", "focus")) then
             pcall(self.RegisterEvent, self, "UNIT_TARGET")
         end
-        NS.Print("v" .. NS.VERSION .. " loaded. Type |cffffd100/xtm|r for options or |cffffd100/xtm help|r for commands.")
+        NS.Print("v" .. NS.VERSION .. " loaded. Type |cffffd100/xthreat|r for options or |cffffd100/xthreat help|r for commands.")
         return
     end
 
@@ -2828,48 +2916,53 @@ driver:SetScript("OnEvent", function(self, event, arg1)
 
     if event == "PLAYER_REGEN_DISABLED" then
         inCombat = true
+        -- Ability Threat is out-of-combat only; close and clear so combat never
+        -- keeps the estimator window or its OnUpdate debounce alive.
+        if NS.OnEnterCombatAbilityThreat then
+            NS.OnEnterCombatAbilityThreat()
+        elseif NS.HideAbilityThreatWindow then
+            NS.HideAbilityThreatWindow()
+        end
         if testMode then
             NS.SetTestMode(false)
         else
-            RequestUpdate(true)
+            NS.Fn.RequestUpdate(true)
         end
         inCombat = true
-        SyncDriver()
+        NS.Fn.SyncDriver()
         return
     end
 
     if event == "PLAYER_REGEN_ENABLED" then
         -- Clear before RequestUpdate so secret UnitAffectingCombat cannot stick combat on.
         inCombat = false
-        RequestUpdate(true)
-        SyncDriver()
+        NS.Fn.StopDriver()
+        NS.Fn.RequestUpdate(true)
+        NS.Fn.SyncDriver()
         return
     end
 
     if event == "PLAYER_TARGET_CHANGED" or event == "PLAYER_FOCUS_CHANGED" then
         lastMobGUID = nil
         lastMobName = nil
-        for unit, sample in pairs(threatRate) do
-            wipe(sample)
-            ReleaseToPool(ratePool, sample, RATE_POOL_CAP)
-            threatRate[unit] = nil
-        end
-        RequestUpdate(true)
+        NS.Fn.ClearThreatRates()
+        warned = false
+        NS.Fn.RequestUpdate(true)
         return
     end
 
     if event == "UNIT_TARGET" then
-        if arg1 == "player" or arg1 == "target" or arg1 == "focus" then
+        if arg1 ~= nil and not NS.Fn.IsSecret(arg1) and (arg1 == "player" or arg1 == "target" or arg1 == "focus") then
             lastMobGUID = nil
             lastMobName = nil
             -- Immediate refresh so bars clear as soon as the mob token drops.
-            RequestUpdate(true)
+            NS.Fn.RequestUpdate(true)
         end
         return
     end
 
     if event == "UNIT_NAME_UPDATE" then
-        if arg1 == nil or IsSecret(arg1) or type(arg1) ~= "string" then
+        if arg1 == nil or NS.Fn.IsSecret(arg1) or type(arg1) ~= "string" then
             return
         end
         local tracked = identity[arg1] ~= nil
@@ -2882,13 +2975,13 @@ driver:SetScript("OnEvent", function(self, event, arg1)
         local stale = identity[arg1]
         if stale then
             wipe(stale)
-            ReleaseToPool(idPool, stale, ID_POOL_CAP)
+            NS.Fn.ReleaseToPool(idPool, stale, C.ID_POOL_CAP)
             identity[arg1] = nil
         end
         if arg1 == "target" or arg1 == "focus" or arg1 == "targettarget" or arg1 == "focustarget" then
             lastMobName = nil
         end
-        RequestUpdate(false)
+        NS.Fn.RequestUpdate(false)
         return
     end
 
@@ -2898,7 +2991,7 @@ driver:SetScript("OnEvent", function(self, event, arg1)
             local stale = identity[unit]
             if stale then
                 wipe(stale)
-                ReleaseToPool(idPool, stale, ID_POOL_CAP)
+                NS.Fn.ReleaseToPool(idPool, stale, C.ID_POOL_CAP)
                 identity[unit] = nil
             end
         end
@@ -2910,10 +3003,10 @@ driver:SetScript("OnEvent", function(self, event, arg1)
         for i = 1, 40 do
             dropIdentity(RAIDPET[i])
         end
-        if arg1 and not IsSecret(arg1) and type(arg1) == "string" then
+        if arg1 and not NS.Fn.IsSecret(arg1) and type(arg1) == "string" then
             dropIdentity(arg1)
         end
-        RequestUpdate(not inCombat)
+        NS.Fn.RequestUpdate(not inCombat)
         return
     end
 
@@ -2921,29 +3014,29 @@ driver:SetScript("OnEvent", function(self, event, arg1)
         if testMode or (DB.hidden and not DB.warnEnabled) then
             return
         end
-        if threatDirty and usingOnUpdate and tickElapsed < EVENT_THROTTLE then
+        -- Already queued inside the combat render window: skip extra work.
+        if inCombat and threatDirty and usingOnUpdate and tickElapsed < C.RENDER_INTERVAL then
             return
         end
         -- LIST_UPDATE's unit is the mob. Ignore unrelated nameplates.
-        local mob = GetMobUnit()
-        if mob and arg1 then
-            if SameUnit(arg1, mob) == false then
+        -- arg1 can be nil on some clients; treat that as "unknown mob, still refresh".
+        local mob = NS.Fn.GetMobUnit()
+        if mob and arg1 and not NS.Fn.IsSecret(arg1) then
+            if NS.Fn.SameUnit(arg1, mob) == false then
                 return
             end
-        elseif not mob and not inCombat then
+        elseif not mob then
             -- Target dropped with leftover bars: force a clear pass instead of early-out.
             if lastMobGUID or #data > 0 or playerEntry or petEntry then
-                RequestUpdate(true)
+                NS.Fn.RequestUpdate(true)
             end
             return
         end
-        if PlayerInCombat() then
-            inCombat = true
-            RequestUpdate(false)
-        else
-            inCombat = false
-            RequestUpdate(true)
+        local combat = NS.Fn.PlayerInCombat()
+        if combat ~= nil then
+            inCombat = combat
         end
+        NS.Fn.RequestUpdate(not inCombat)
         return
     end
 
@@ -2951,44 +3044,49 @@ driver:SetScript("OnEvent", function(self, event, arg1)
         if testMode or (DB.hidden and not DB.warnEnabled) then
             return
         end
-        if threatDirty and usingOnUpdate and tickElapsed < EVENT_THROTTLE then
+        if inCombat and threatDirty and usingOnUpdate and tickElapsed < C.RENDER_INTERVAL then
             return
         end
         -- SITUATION_UPDATE's unit is the player/pet whose status changed.
-        if PlayerInCombat() then
-            inCombat = true
-            RequestUpdate(false)
-        else
-            inCombat = false
-            RequestUpdate(true)
+        -- Guardians/pets fire here too; roster scan already covers pet tokens.
+        local combat = NS.Fn.PlayerInCombat()
+        if combat ~= nil then
+            inCombat = combat
         end
+        NS.Fn.RequestUpdate(not inCombat)
         return
     end
 
     if event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
-        WipeIdentity()
+        NS.Fn.WipeIdentity()
         if event == "PLAYER_ENTERING_WORLD" then
             testPlayerName = nil
             testPlayerClass = nil
             lastMobGUID = nil
             lastMobName = nil
-            RequestUpdate(true)
+            NS.Fn.RequestUpdate(true)
         else
-            RequestUpdate(not inCombat)
+            NS.Fn.RequestUpdate(not inCombat)
         end
         return
     end
 
-    RequestUpdate(true)
+    NS.Fn.RequestUpdate(true)
 end)
 
 ----------------------------------------------------------------------
 -- Slash commands
 ----------------------------------------------------------------------
 
-SLASH_XIUSTHREATMETER1 = "/xtm"
-SLASH_XIUSTHREATMETER2 = "/xthreat"
+-- Public slash globals (intentional WoW API registration).
+SLASH_XIUSTHREATMETER1 = "/xthreat"
+-- Legacy aliases stay bound silently so old macros keep working.
+SLASH_XIUSTHREATMETER2 = "/xtm"
 SLASH_XIUSTHREATMETER3 = "/threat"
+
+-- Expose key entry points on ns.Fn for other Xius modules.
+NS.Fn.Update = NS.Update
+NS.Fn.ApplySettings = NS.ApplySettings
 SlashCmdList.XIUSTHREATMETER = function(msg)
     msg = ((msg or ""):match("^%s*(.-)%s*$") or ""):lower()
     if msg == "" or msg == "config" or msg == "options" or msg == "settings" then
@@ -3018,19 +3116,23 @@ SlashCmdList.XIUSTHREATMETER = function(msg)
     elseif msg == "test" then
         NS.ToggleTestMode()
     elseif msg == "lock" or msg == "unlock" then
-        NS.ToggleLock()
+        if NS.SetLocked then
+            NS.SetLocked(msg == "lock")
+        else
+            NS.ToggleLock()
+        end
     elseif msg == "reset" then
         NS.ResetPosition()
     elseif msg == "target" or msg == "focus" then
         NS.SetMode(msg)
         NS.Print("Now tracking threat on your " .. msg .. ".")
     elseif msg == "check" or msg == "status" then
-        RefreshRoster()
-        local mob = GetMobUnit()
+        NS.Fn.RefreshRoster()
+        local mob = NS.Fn.GetMobUnit()
         local mobName = "nobody"
         if mob then
             local name = UnitName(mob)
-            if IsSecret(name) or not name or name == "" then
+            if NS.Fn.IsSecret(name) or not name or name == "" then
                 mobName = "an enemy"
             else
                 mobName = name
@@ -3044,7 +3146,7 @@ SlashCmdList.XIUSTHREATMETER = function(msg)
         end
         local why = nil
         if not DB.hidden and not testMode and not ui.frame:IsShown() then
-            if not IsRosterAllowed() then
+            if not NS.Fn.IsRosterAllowed() then
                 if rosterMode == "solo" then
                     why = "Show while solo is off, and you are solo."
                 elseif rosterMode == "party" then
@@ -3052,14 +3154,14 @@ SlashCmdList.XIUSTHREATMETER = function(msg)
                 elseif rosterMode == "raid" then
                     why = "Show in raid is off, and you are in a raid."
                 end
-            elseif DB.hideOutOfCombat and not PlayerInCombat() then
+            elseif DB.hideOutOfCombat and not NS.Fn.PlayerInCombat() then
                 why = "Hide when out of combat is on."
             elseif DB.onlyWithThreat and #data == 0 then
                 why = "Only show when there is threat is on, and nobody has threat yet."
             end
         end
         NS.Print("Mode: " .. (DB.mode == "focus" and "focus" or "target") .. ". Window: " .. where .. ". Tracking: " .. mobName .. ".")
-        NS.Print("Combat: " .. ((PlayerInCombat() or inCombat) and "yes" or "no")
+        NS.Print("Combat: " .. ((NS.Fn.PlayerInCombat() or inCombat) and "yes" or "no")
             .. ". Group: " .. (rosterMode ~= "solo" and "yes" or "no")
             .. ". Test mode: " .. (testMode and "on" or "off") .. ".")
         NS.Print("Threat readout: " .. (UnitDetailedThreatSituation and "available" or "missing")
@@ -3080,14 +3182,14 @@ SlashCmdList.XIUSTHREATMETER = function(msg)
         end
     else
         NS.Print("Commands:")
-        NS.Print("  /xtm - open settings")
-        NS.Print("  /xtm show | hide | toggle - show or hide the threat window")
-        NS.Print("  /xtm test - toggle test bars")
-        NS.Print("  /xtm lock - lock or unlock the window")
-        NS.Print("  /xtm target | focus - choose which enemy to track")
-        NS.Print("  /xtm reset - reset window position and size")
-        NS.Print("  /xtm abilities - open the ability threat breakdown window")
-        NS.Print("  /xtm check - show whether each option is on and why the window may be hidden")
+        NS.Print("  /xthreat - open settings")
+        NS.Print("  /xthreat show | hide | toggle - show or hide the threat window")
+        NS.Print("  /xthreat test - toggle test bars")
+        NS.Print("  /xthreat lock - lock or unlock the window")
+        NS.Print("  /xthreat target | focus - choose which enemy to track")
+        NS.Print("  /xthreat reset - reset window position and size")
+        NS.Print("  /xthreat abilities - open the ability threat breakdown window")
+        NS.Print("  /xthreat check - show whether each option is on and why the window may be hidden")
     end
 end
 

@@ -2,7 +2,23 @@
 
 All notable changes to Xius Threat Meter are documented here.
 
+## [1.7.1] - 2026-12-03
+
+### Changed
+- Performance and safety pass (see below), `/xthreat` command text in the `.toc` notes, fixed AddOn List icon, and updated Xius Core dependency declarations.
+- Rewrote README.md.
+
 ## [1.7] - 2026-11-21
+
+### Performance & safety (Forever 16001 / Retail)
+- Combat bar redraws capped at ~18 FPS; threat events coalesce instead of scanning every fire.
+- OnUpdate ticker is removed entirely out of combat (events drive refreshes).
+- Shared state lives on `ns.State` / `ns.Data` / `ns.UI` / `ns.Fn` to stay under Lua 5.1's local budget.
+- Pooled/wiped entry tables for threat rows, identity, and TPS samples; cached format strings and spell info.
+- No `COMBAT_LOG_EVENT_UNFILTERED` handler. Classic Era roster APIs removed.
+- Spell tooltip post-call uses a re-entrancy guard; never calls `SetHyperlink` / `C_TooltipInfo` from the hook.
+- Ability Threat popup closes and clears on combat entry; its debounce OnUpdate always self-clears.
+- Fixed AddOn List icon (`Ability_Warrior_Challenge`). XiusCore settings lib resolves as `XiusCoreSettingsLib` or `XiusUISettingsLib`.
 
 ### Added
 - **Ability Threat Estimator** (`AbilityThreat.lua`): out-of-combat spell threat estimates from your stats, form/stance, and talents. Covers Warrior, Druid, Paladin, Rogue, Hunter, Priest, Shaman, Mage, Warlock, Death Knight, and more.

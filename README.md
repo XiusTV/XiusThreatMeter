@@ -1,121 +1,71 @@
-# Xius Threat Meter
+# Xius Threat Meter (`XiusThreatMeter`)
 
-A threat meter for **modern World of Warcraft** and **World of Warcraft Forever**. It sits beside the built-in damage meter: gold title bar, class-colored bars, and a dark background. It shows who is on the enemy's threat table, how much threat each player and pet has, and how close anyone is to pulling aggro.
+**Xius Threat Meter** is a lightweight, real-time group threat meter and out-of-combat **Ability Threat Estimator** for the **Xius Core** suite featuring class-colored threat bars, pull-aggro warning thresholds, tank threat lead tracking, and automatic visibility modes.
 
-Settings open inside [Xius Core](https://github.com/XiusTV/XiusCore). Xius Core is required.
+---
 
-The window is meant to blend with the default UI.
+## ✨ Key Features
 
-## Features
+- **Real-Time Group Threat Tracking:** Displays live threat rankings, exact threat values, threat per second (TPS), and percentage-to-pull thresholds across party and raid encounters.
+- **Out-of-Combat Ability Threat Estimator:** Calculates and previews projected threat generation for your class abilities and rotations outside of combat so tanks and DPS can plan openers cleanly.
+- **Pull-Aggro Thresholds & Alerts:** Highlights melee (`110%`) and ranged (`130%`) aggro pull thresholds with clear visual warning indicators and customizable audio/visual high-threat alerts.
+- **Class-Colored Bars & Compact Layout:** Clean, low-overhead dark-mode status bars with class-colored fills, player highlight row, and lockable/resizable positioning.
+- **Smart Auto-Visibility Rules:** Automatically shows in combat or while grouped in dungeons and raids, and hides cleanly when solo out of combat.
+- **Integrated Xius Core Workspace:** Opens directly inside **Xius Core** (`/xthreat` or `/xius`) with bar styling, scale/row limits, alert thresholds, and a live test mode.
 
-### Live threat tracking
+---
 
-- **Group and raid:** Tracks you, your party, your raid (up to 40 players), and pets on the enemy's threat table.
-- **Target or focus:** Watch your target, or switch to your focus with the `T` / `F` button.
-- **Ranked bars:** Each row shows rank, name, threat, TPS, and percent, for example `1. Xius  1,234 (120) (87%)`.
-- **Relative fill:** When the client shows threat numbers, bars fill against the top of the list. When those numbers are hidden, bars fill by aggro percent, so a full bar means that player is about to pull.
-- **Growth and sort:** Bars can grow top-to-bottom or bottom-to-top, and sort by highest threat, lowest threat, or tank first.
-- **Tooltips:** Hover a bar for threat, threat percent, raw threat percent, and whether that player is tanking.
+## 💬 Slash Commands
 
-### Ability Threat Estimator
+Primary command: `/xthreat` *(aliases: *`/xtm`*, *`/xiusthreatmeter`*)*
 
-- **Out-of-combat estimates:** Calculates threat for known abilities from your attack power, spell power, weapon damage, form/stance, and talents.
-- **Breakdown window:** Sortable table of hit and crit threat. Open it from Xius Core or with `/xtm abilities`.
-- **Spell tooltips:** While out of combat, spell tooltips show estimated threat (and crit threat) with your current threat multiplier. Nothing is evaluated in combat or against secret values.
+| Command | Action |
+| :--- | :--- |
+| `/xthreat` | Open the **Threat Meter** settings page inside Xius Core |
+| `/xthreat test` | Toggle sample threat bars for positioning and sizing |
+| `/xthreat reset` | Reset meter position and restore default settings |
 
-### Aggro warning
+---
 
-- **Pull alert:** Turns the window title amber, then red, and can play a warning sound as your threat gets close to the tank's. Visual and audio alerts are separate toggles.
-- **Threshold:** Choose when the warning fires (50% – 100%, default 90%).
-- **Role:** Auto uses your group role when the client has one. Tank warns when someone else contests or takes aggro. DPS and healers are warned as they approach the tank. Your own pet does not trip the warning while you are tanking.
+## ⚙️ Settings & Defaults
 
-### Native default UI look
+All settings are managed under **Xius Core -> Threat Meter**:
 
-- **Title bar:** The same gold header, header buttons, and dark body as the damage meter.
-- **Class colors and icons:** Bars use class colors (optional). Pets use green bars and their own portraits.
-- **Opacity, scale, and texture:** Background opacity, window scale, font size, and bar texture (Blizzard, Flat, or Raid).
+| Setting | Default | Description |
+| :--- | :---: | :--- |
+| **Enable Xius Threat Meter** | **On** | Enables live threat tracking and the Threat Meter window |
+| **Auto-Show in Combat / Group** | **On** | Shows the meter automatically in combat or party/raid groups |
+| **Ability Threat Estimator** | **On** | Displays projected ability threat calculations out of combat |
+| **High-Threat Warning Alerts** | **On** | Triggers visual/audio warnings when approaching pull-aggro thresholds |
+| **Class-Colored Threat Bars** | **On** | Colors player bars by class with a distinct highlight on your own row |
+| **Lock Frame Position** | **Off** | Locks the Threat Meter frame against accidental dragging |
 
-## Display States
+---
 
-- **Expanded:** Title bar plus as many rows as fit the window. Resize to show more or fewer rows (up to 40).
-- **Minimized:** Collapses upward to the title bar. The minimize button turns into a gold `+`. Click it again to expand.
+## 🧩 More From Xius
 
-## Controls & Slash Commands
+- **[Xius Core](https://www.curseforge.com/wow/addons/xius-core)** — Central dark-mode settings hub, Quality of Life automation, Flight Map upgrade, and Account Gold tracker
+- **[Xius Debug](https://github.com/XiusTV/XiusDebug)** (`/xbug`) — Unified Lua error and taint capture viewer
+- **[Xius Gear Set](https://github.com/XiusTV/XiusGearSet)** (`/xgear`) — Equipment manager, slot flyouts, gear automation, and trinket queue
+- **[Xius Instances](https://github.com/XiusTV/XiusInstances)** (`/xinst`) — Interactive dungeon maps, boss pins, loot viewer, and recommended routes
+- **[Xius It's Dead](https://github.com/XiusTV/XiusItsDead)** (`/xdead`) — DoT kill prediction overlays on unit frames and nameplates
+- **[Xius Kill Streak](https://github.com/XiusTV/XiusKillStreak)** (`/xkill`) — Ten-tier escalating PvE/PvP kill streak announcer
+- **[Xius Layer Swap](https://github.com/XiusTV/XiusLayer)** (`/xlayer`) — Open-world layer detection, swap requests, and automated hosting
+- **[Xius Marks Bar](https://github.com/XiusTV/XiusMarksBar)** (`/xmark`) — Compact raid marking bar, radial mark wheels, and pull timers
+- **[Xius Max Graphics](https://github.com/XiusTV/XiusMaxGFX)** (`/xgfx`) — Tiered graphics presets, color tints, and gathering/quest sparkles
+- **[Xius Spell Upgrade](https://github.com/XiusTV/XiusSpellUpgrade)** (`/xspell`) — Action-bar spell upgrade scanner and one-click upgrade workspace
+- **[Xius XP/Rep Tracker](https://github.com/XiusTV/XiusXPRepTracker)** (`/xxp`) — Movable XP, reputation, battleground record, and session telemetry HUD card
 
-| Command / Input | Action |
-| --- | --- |
-| `/xtm` or `/xthreat` | Open this page in Xius Core |
-| `/xtm show` | Show the threat window |
-| `/xtm hide` | Hide the threat window |
-| `/xtm toggle` | Show or hide the threat window |
-| `/xtm help` | List the commands |
-| `/xtm config` | Open this page in Xius Core |
-| `/xtm abilities` | Open the Ability Threat Breakdown window |
-| `/xtm test` | Toggle test bars |
-| `/xtm lock` or `/xtm unlock` | Lock or unlock moving and resizing |
-| `/xtm target` or `/xtm focus` | Choose which enemy to track |
-| `/xtm reset` | Reset window position and size |
-| `/xtm check` | Show each option and why the window may be hidden |
-| `/xius threat` | Open this page from Xius Core |
-| Left-drag the title bar | Move the window when it is unlocked |
-| Right-click the title bar | Open the quick menu |
-| Bottom-right corner | Resize the window |
-| `▼` button | Quick menu: Target / Focus, Test Mode, Lock, Settings, Hide |
-| `T` / `F` button | Switch between target and focus |
-| Gear button | Open this page in Xius Core |
-| Red button | Minimize or expand |
+---
 
-## Configuration
+## 🔗 Community & Support
 
-Open settings with the gear button, `/xtm`, or `/xius threat`.
+- **Author:** Xius ([Twitch](https://www.twitch.tv/xiustv) | [GitHub](https://github.com/XiusTV))
+- **Community & PUG Hub (StaX):** [StaX Discord](https://discord.gg/staxforever)
+- **Source Code & Bug Reports:** [GitHub Issues](https://github.com/XiusTV/XiusThreatMeter/issues)
 
-- **General:** Enable the meter, track target or focus, solo / party / raid visibility, lock, scale, size, opacity, test mode, and the Ability Threat Estimator.
-- **Appearance & Bars:** Bar texture, font size, height, spacing, class colors, icons, threat numbers, TPS, growth direction, and sort order.
-- **Alerts & Roles:** Role mode, warning threshold, visual and audio alerts, pet bars, and pet warning.
+---
 
-Settings are saved for the account and shared with Xius Core profiles.
+## 🤖 Development & AI Disclosure
 
-## Installation
-
-1. Install [Xius Core](https://www.curseforge.com/wow/addons/xius-core) first. This addon will not load without it.
-2. Download the latest release `.zip` (or use **Code → Download ZIP** on this page).
-3. Extract the `XiusThreatMeter` folder into the addon directory for the client you play:
-   - Modern: `World of Warcraft\_retail_\Interface\AddOns`
-   - WoW Forever: `World of Warcraft Forever\Interface\AddOns`
-   If the extracted folder is named `XiusThreatMeter-main`, rename it to `XiusThreatMeter`.
-4. Launch the game, confirm Xius Core and Xius Threat Meter are both enabled, and run `/reload`.
-5. Type `/xtm test` to preview the bars and drag the window into place.
-
-**Compatibility:** Modern World of Warcraft and World of Warcraft Forever. On boss fights the client hides exact threat numbers. The bars still draw, and the aggro warning follows the game's own aggro state.
-
-## More From Xius
-
-### Xius Core - [GitHub](https://github.com/XiusTV/XiusCore) · [CurseForge](https://www.curseforge.com/wow/addons/xius-core)
-
-The settings window for every Xius addon. Quality of Life, profiles, account gold, and the minimap button live here. Quest log collapse is part of Xius Core. The old standalone quest collapser is retired.
-
-### Xius XP & Reputation Tracker - [GitHub](https://github.com/XiusTV/XiusXPTracker) · [CurseForge](https://www.curseforge.com/wow/addons/xius-xp-and-reputation-tracker)
-
-A HUD card for level, XP, rested XP, watched faction, session rates, gold, and time-to-level.
-
-### Xius Marks Bar - [GitHub](https://github.com/XiusTV/XiusMarksBar) · [CurseForge](https://www.curseforge.com/wow/addons/xius-marks-bar)
-
-A raid marking bar. Click the flag for world markers or the star for target markers. Includes 5 / 10 / 20 pull timers, ready check, and role check.
-
-### Xius Max Graphics - [GitHub](https://github.com/XiusTV/XiusMaxGFX) · [CurseForge](https://www.curseforge.com/wow/addons/xius-max-graphics)
-
-Graphics presets for Forever and retail. Ultimate, Balance, and Defaults raise view distance, grass, shadows, water, and image clarity, with optional loot and gathering sparkles.
-
-### Xius Kill Streak - [GitHub](https://github.com/XiusTV/XiusKillStreak) · [CurseForge](https://www.curseforge.com/wow/addons/xius-kill-streak)
-
-A ten-tier kill streak announcer for mobs and enemy players. Each tier shows a banner, plays a call, and keeps a counter for the streak and the time left.
-
-Their settings open from Xius Core.
-
-## License
-
-Released under the [GNU General Public License v3.0](LICENSE).
-
-## Development & AI Disclosure
-
-This addon was built and refactored with the assistance of AI development tools (Cursor / LLMs) for code generation, UI layout structure, and visual styling, with manual architecture, in-game verification, and maintenance by Xius.
+Developed and maintained by **Xius** using AI-assisted development tools (Cursor / Grok Build and Google Antigravity) for Lua structuring and UI iteration, with all threat calculations, pull thresholds, and client behaviors verified by the author.

@@ -1,17 +1,16 @@
 ## Interface: 120100, 120105, 120107, 16001
 ## Title: |cffd4a85aXius|r |cffff8c42Threat Meter|r
-## Notes: Group threat meter for modern World of Warcraft. Type /xtm
+## Notes: Group threat meter for modern World of Warcraft. Type /xthreat
+## IconTexture: Interface\Icons\Ability_Warrior_Taunt
 ## Author: Xius
-## Version: 1.7
+## Version: 1.7.1
 ## SavedVariables: XiusThreatMeterDB
 ## LoadSavedVariablesFirst: 1
-## IconTexture: Interface\Icons\Ability_Warrior_Challange
 ## Category: User Interface
 ## Group: XiusCore
 ## X-Part-Of: XiusCore
 ## AllowLoadGameType: standard, forever, camelot
 ## Dependencies: XiusCore
-## RequiredDeps: XiusCore
 
 Config.lua
 Core.lua

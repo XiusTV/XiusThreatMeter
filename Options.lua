@@ -6,7 +6,7 @@
 local addonName, ns = ...
 local _, NS = addonName, ns
 
-local XiusCore = _G.XiusCore or _G.XiusCoreSettingsLib
+local XiusCore = _G.XiusCore or _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
 if not XiusCore and C_AddOns and C_AddOns.IsAddOnLoaded then
     local ok, loaded = pcall(C_AddOns.IsAddOnLoaded, "XiusCore")
     XiusCore = ok and loaded and true or false
@@ -20,7 +20,7 @@ if not XiusCore then
 end
 
 local function Library()
-    return _G.XiusCoreSettingsLib
+    return _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
 end
 
 function NS.OpenOptions(subTab)
@@ -49,3 +49,7 @@ function NS.RefreshOptions()
         end
     end
 end
+
+NS.Fn.OpenOptions = NS.OpenOptions
+NS.Fn.ToggleOptions = NS.ToggleOptions
+NS.Fn.RefreshOptions = NS.RefreshOptions

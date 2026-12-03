@@ -7,7 +7,7 @@ local NS = ns
     This file does not build a window.
 ]]
 
-local XiusCore = _G.XiusCore or _G.XiusCoreSettingsLib
+local XiusCore = _G.XiusCore or _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
 if not XiusCore and C_AddOns and C_AddOns.IsAddOnLoaded then
     local ok, loaded = pcall(C_AddOns.IsAddOnLoaded, "XiusCore")
     XiusCore = ok and loaded and true or false
@@ -20,7 +20,7 @@ if not XiusCore then
     return
 end
 
-local Lib = _G.XiusCoreSettingsLib
+local Lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
 if not Lib or not Lib.RegisterModule then
     return
 end
@@ -351,7 +351,7 @@ Lib:RegisterModule({
     hidePageTitle = true,
     activeSubTab = "general",
     subTabs = SUB_TABS,
-    slashCommands = { "/xtm", "/xthreat" },
+    slashCommands = { "/xthreat", "/xtm" },
     defaults = NS.DEFAULTS,
     getDB = function()
         return NS.db

@@ -7,16 +7,22 @@
 local addonName, ns = ...
 local NS = ns
 
-local XiusCore = _G.XiusCore or _G.XiusCoreSettingsLib
-if not XiusCore and C_AddOns and C_AddOns.IsAddOnLoaded then
-    local ok, loaded = pcall(C_AddOns.IsAddOnLoaded, "XiusCore")
-    XiusCore = ok and loaded and true or false
+local XiusCore = _G.XiusCore
+if type(XiusCore) ~= "table" then
+    XiusCore = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
 end
-if not XiusCore and IsAddOnLoaded then
-    local ok, loaded = pcall(IsAddOnLoaded, "XiusCore")
-    XiusCore = ok and loaded and true or false
+if type(XiusCore) ~= "table" then
+    local loaded = false
+    if C_AddOns and C_AddOns.IsAddOnLoaded then
+        local ok, value = pcall(C_AddOns.IsAddOnLoaded, "XiusCore")
+        loaded = ok and value and true or false
+    end
+    if not loaded then
+        return
+    end
+    XiusCore = _G.XiusCore or _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
 end
-if not XiusCore then
+if type(XiusCore) ~= "table" then
     return
 end
 
@@ -25,45 +31,101 @@ local max = math.max
 local min = math.min
 local format = string.format
 local sort = table.sort
-
 local remove = table.remove
+local wipe = _G.wipe or function(t)
+    for k in pairs(t) do
+        t[k] = nil
+    end
+    return t
+end
 
-local abilityList = {}
-local abilityByID = {}
-local entryPool = {}
-local ENTRY_POOL_CAP = 256
-local tooltipParts = {}
-local displayList = {}
-local bestByName = {}
-local orderedNames = {}
-
-local snapshot = {
-    class = "WARRIOR",
-    className = "Warrior",
-    stanceName = "Normal",
-    multiplier = 1.0,
-    holyMultiplier = 1.0,
-    savageFuryMult = 1.0,
-    ap = 0,
-    rap = 0,
-    sp = 0,
-    avgWepDmg = 0,
+-- Fresh tables each load on ns.Data / ns.UI (avoid stale frames across /reload).
+NS.Data.ability = {
+    list = {},
+    byID = {},
+    pool = {},
+    poolCap = 256,
+    tooltipParts = {},
+    display = {},
+    bestByName = {},
+    orderedNames = {},
+    spellInfoCache = {},
+    snapshot = {
+        class = "WARRIOR",
+        className = "Warrior",
+        stanceName = "Normal",
+        multiplier = 1.0,
+        holyMultiplier = 1.0,
+        savageFuryMult = 1.0,
+        ap = 0,
+        rap = 0,
+        sp = 0,
+        avgWepDmg = 0,
+    },
 }
-
-local ui = {
+NS.UI.ability = {
     frame = nil,
     rows = {},
     sortKey = "hitThreat",
     sortAsc = false,
 }
+NS.State.ability = {
+    needsRecalc = false,
+    recalcPending = false,
+    recalcDelay = 0,
+    lastAuraSig = nil,
+    tooltipHooked = false,
+    inTooltipCallback = false,
+}
 
-local needsRecalc = false
-local recalcPending = false
-local recalcDelay = 0
-local lastAuraSig = nil
-local tooltipHooked = false
+local AT = NS.Data.ability
+local abilityList = AT.list
+local abilityByID = AT.byID
+local entryPool = AT.pool
+local ENTRY_POOL_CAP = AT.poolCap
+local tooltipParts = AT.tooltipParts
+local displayList = AT.display
+local bestByName = AT.bestByName
+local orderedNames = AT.orderedNames
+local snapshot = AT.snapshot
+local spellInfoCache = AT.spellInfoCache
+local ui = NS.UI.ability
+
+local needsRecalc, recalcPending, recalcDelay = false, false, 0
+local lastAuraSig, tooltipHooked, watcher = nil, false, nil
+local inTooltipCallback = false
+local AState = NS.State.ability
+
+local function EnsureSecrets()
+    if AState.secrets ~= nil or not XiusCore or not XiusCore.UseService then
+        return
+    end
+    AState.secrets = XiusCore:UseService("SecretValue") or false
+end
+
+local function EnsureServices()
+    if not XiusCore or not XiusCore.UseService then
+        return
+    end
+    EnsureSecrets()
+    if AState.combat == nil then
+        AState.combat = XiusCore:UseService("CombatGate") or false
+    end
+    -- Warm InventoryCache / SpecTracker so XIUS_GEAR_UPDATED / XIUS_SPEC_UPDATED fire.
+    if AState.inventory == nil then
+        AState.inventory = XiusCore:UseService("InventoryCache") or false
+    end
+    if AState.spec == nil then
+        AState.spec = XiusCore:UseService("SpecTracker") or false
+    end
+end
 
 local function IsSecret(v)
+    EnsureSecrets()
+    local secrets = AState.secrets
+    if secrets and secrets.IsSecret then
+        return secrets:IsSecret(v)
+    end
     if v == nil then
         return false
     end
@@ -74,9 +136,7 @@ local function IsSecret(v)
         end
     end
     if type(canaccessvalue) == "function" then
-        local ok, allowed = pcall(function()
-            return canaccessvalue(v) == true
-        end)
+        local ok, allowed = pcall(canaccessvalue, v)
         if not ok or not allowed then
             return true
         end
@@ -181,6 +241,11 @@ local function GetSafeWeaponDamage()
 end
 
 local function InCombat()
+    EnsureServices()
+    local gate = AState.combat
+    if gate and gate.InCombat then
+        return gate:InCombat() and true or false
+    end
     if InCombatLockdown then
         local okLock, locked = pcall(InCombatLockdown)
         if not okLock or IsSecret(locked) or locked then
@@ -513,7 +578,11 @@ end
 -- Description Parsing & Ability Threat Calculation
 ----------------------------------------------------------------------
 
+-- OOC estimate only. Never call from a tooltip post-call (would re-enter tooltip stack).
 local function GetSpellTooltipText(spellID)
+    if inTooltipCallback then
+        return ""
+    end
     for i = #tooltipParts, 1, -1 do
         tooltipParts[i] = nil
     end
@@ -709,26 +778,44 @@ local function EstimateSpell(spellID, name, icon, rankText, castTimeMS)
     if cdSec <= 0 and known and known.cd then
         cdSec = known.cd
     end
-    local cycleSec = max(1.5, castSec, cdSec)
-    local tps = (hitThreat ~= 0) and (hitThreat / cycleSec) or 0
+    -- Hard floor so cast/cd edge cases never divide by zero.
+    local cycleSec = max(1.5, castSec or 0, cdSec or 0)
+    if not cycleSec or cycleSec ~= cycleSec or cycleSec <= 0 then
+        cycleSec = 1.5
+    end
+    local tps = 0
+    if hitThreat ~= 0 then
+        tps = hitThreat / cycleSec
+    end
+    if tps ~= tps then
+        tps = 0
+    end
 
-    local e = remove(entryPool) or {}
+    local e = remove(entryPool)
+    if e then
+        wipe(e)
+    else
+        e = {}
+    end
     e.spellID = spellID
     e.name = name
     e.icon = icon
     e.rank = (rankText and rankText ~= "") and rankText or "-"
-    e.hitThreat = hitThreat
-    e.critThreat = critThreat
+    e.hitThreat = hitThreat or 0
+    e.critThreat = critThreat or 0
     e.tps = tps
     e.cycleSec = cycleSec
-    e.cdSec = cdSec
-    e.castSec = castSec
-    e.multiplier = activeMult
+    e.cdSec = cdSec or 0
+    e.castSec = castSec or 0
+    e.multiplier = activeMult or 1
     e.isTaunt = isTaunt and true or false
     return e
 end
 
 local function SortEntries(a, b)
+    if a == nil or b == nil or a == b then
+        return false
+    end
     local key = ui.sortKey or "hitThreat"
     local asc = ui.sortAsc
     local av = a[key]
@@ -752,24 +839,65 @@ local function SortEntries(a, b)
     return av > bv
 end
 
+local function StopRecalcTicker()
+    if recalcPending then
+        recalcPending = false
+        recalcDelay = 0
+        if watcher then
+            watcher:SetScript("OnUpdate", nil)
+        end
+    end
+end
+
+local function ClearAbilityData()
+    for i = #abilityList, 1, -1 do
+        local e = abilityList[i]
+        if e and #entryPool < ENTRY_POOL_CAP then
+            wipe(e)
+            entryPool[#entryPool + 1] = e
+        end
+        abilityList[i] = nil
+    end
+    wipe(abilityByID)
+    for i = #displayList, 1, -1 do
+        displayList[i] = nil
+    end
+    wipe(bestByName)
+    for i = #orderedNames, 1, -1 do
+        orderedNames[i] = nil
+    end
+end
+
+local function ClearAbilityRows()
+    for i = 1, #ui.rows do
+        local row = ui.rows[i]
+        if row then
+            row.spellID = nil
+            if row:IsShown() then
+                row:Hide()
+            end
+        end
+    end
+    if ui.summaryText then
+        ui.summaryText:SetText("")
+    end
+    -- Hide any ability-row tooltip. Colon method syntax requires (); never test
+    -- GameTooltip:IsOwned without calling it (that is a Lua syntax error).
+    if GameTooltip then
+        GameTooltip:Hide()
+    end
+end
+
 function NS.RecalculateAbilityThreat()
     if InCombat() then
         needsRecalc = true
         return
     end
     needsRecalc = false
-
-    for i = #abilityList, 1, -1 do
-        if #entryPool < ENTRY_POOL_CAP then
-            entryPool[#entryPool + 1] = abilityList[i]
-        end
-        abilityList[i] = nil
-    end
-    for k in pairs(abilityByID) do
-        abilityByID[k] = nil
-    end
+    ClearAbilityData()
 
     if not IsEstimatorEnabled() then
+        ClearAbilityRows()
         if ui.frame and ui.frame:IsShown() then
             NS.RefreshAbilityThreatWindow()
         end
@@ -783,12 +911,17 @@ function NS.RecalculateAbilityThreat()
         if not spellID or IsSecret(spellID) or type(spellID) ~= "number" or abilityByID[spellID] then
             return
         end
-        local info
-        if C_Spell and C_Spell.GetSpellInfo then
+        local info = spellInfoCache[spellID]
+        if info == nil and C_Spell and C_Spell.GetSpellInfo then
             local okInfo, got = pcall(C_Spell.GetSpellInfo, spellID)
             if okInfo and type(got) == "table" then
                 info = got
+                spellInfoCache[spellID] = got
+            else
+                spellInfoCache[spellID] = false
             end
+        elseif info == false then
+            info = nil
         end
         if info and not IsSecret(info.name) and type(info.name) == "string" then
             local rankText = subName
@@ -812,20 +945,27 @@ function NS.RecalculateAbilityThreat()
     if C_SpellBook and C_SpellBook.GetNumSpellBookSkillLines and C_SpellBook.GetSpellBookSkillLineInfo and C_SpellBook.GetSpellBookItemInfo then
         local bank = (Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player) or 0
         local spellType = (Enum and Enum.SpellBookItemType and Enum.SpellBookItemType.Spell) or 1
-        local numLines = C_SpellBook.GetNumSpellBookSkillLines() or 0
+        local okN, rawLines = pcall(C_SpellBook.GetNumSpellBookSkillLines)
+        local numLines = (okN and not IsSecret(rawLines) and type(rawLines) == "number") and rawLines or 0
         if numLines > 0 then
             scanned = true
             for line = 1, numLines do
-                local lineInfo = C_SpellBook.GetSpellBookSkillLineInfo(line)
-                -- offSpecID == 0 means the active book on some clients; `not 0` is false in Lua.
-                local offSpecID = lineInfo and lineInfo.offSpecID
-                if lineInfo and (offSpecID == nil or offSpecID == 0) then
-                    local offset = lineInfo.itemIndexOffset or 0
-                    local count = lineInfo.numSpellBookItems or 0
-                    for slot = offset + 1, offset + count do
-                        local itemInfo = C_SpellBook.GetSpellBookItemInfo(slot, bank)
-                        if itemInfo and itemInfo.itemType == spellType and not itemInfo.isPassive and itemInfo.spellID then
-                            AddSpellCandidate(itemInfo.spellID, itemInfo.subName)
+                local okL, lineInfo = pcall(C_SpellBook.GetSpellBookSkillLineInfo, line)
+                if okL and type(lineInfo) == "table" and not IsSecret(lineInfo) then
+                    local offSpecID = lineInfo.offSpecID
+                    if not IsSecret(offSpecID) and (offSpecID == nil or offSpecID == 0) then
+                        local offset = (not IsSecret(lineInfo.itemIndexOffset) and type(lineInfo.itemIndexOffset) == "number") and lineInfo.itemIndexOffset or 0
+                        local count = (not IsSecret(lineInfo.numSpellBookItems) and type(lineInfo.numSpellBookItems) == "number") and lineInfo.numSpellBookItems or 0
+                        for slot = offset + 1, offset + count do
+                            local okI, itemInfo = pcall(C_SpellBook.GetSpellBookItemInfo, slot, bank)
+                            if okI and type(itemInfo) == "table" and not IsSecret(itemInfo) then
+                                local it = itemInfo.itemType
+                                local passive = itemInfo.isPassive
+                                local sid = itemInfo.spellID
+                                if not IsSecret(it) and it == spellType and not IsSecret(passive) and not passive and not IsSecret(sid) and sid then
+                                    AddSpellCandidate(sid, itemInfo.subName)
+                                end
+                            end
                         end
                     end
                 end
@@ -843,7 +983,10 @@ function NS.RecalculateAbilityThreat()
                     if skillType == "SPELL" and spellID then
                         local passive = IsPassiveSpell and IsPassiveSpell(slot, "spell")
                         if not passive then
-                            local _, subName = GetSpellBookItemName(slot, "spell")
+                            local _, subName
+                            if GetSpellBookItemName then
+                                _, subName = GetSpellBookItemName(slot, "spell")
+                            end
                             AddSpellCandidate(spellID, subName)
                         end
                     end
@@ -1038,6 +1181,11 @@ local function RestoreAbilityWindowPos()
 end
 
 local function PaintBox(frame, bg, border)
+    if NS.ApplyDarkBackdrop and bg and bg[1] == 0.06 and bg[2] == 0.06 and bg[3] == 0.08 then
+        if NS.ApplyDarkBackdrop(frame, true) then
+            return
+        end
+    end
     if frame.SetBackdrop then
         frame:SetBackdrop({
             bgFile = NS.WHITE,
@@ -1242,16 +1390,24 @@ local function CreateAbilityWindow()
         if NS.db then
             NS.db.abilityWindowShown = true
         end
-        if not InCombat() then
-            NS.RecalculateAbilityThreat()
-        else
-            NS.RefreshAbilityThreatWindow()
+        if InCombat() then
+            -- Estimator is out-of-combat only; never leave the popup up in a pull.
+            f:Hide()
+            return
         end
+        NS.RecalculateAbilityThreat()
     end)
     f:SetScript("OnHide", function()
         if NS.db then
             NS.db.abilityWindowShown = false
         end
+        if ui.searchBox then
+            ui.searchBox:ClearFocus()
+        end
+        if GameTooltip then
+            GameTooltip:Hide()
+        end
+        StopRecalcTicker()
     end)
 
     if UISpecialFrames then
@@ -1473,16 +1629,44 @@ function NS.OpenAbilityThreatWindow()
         NS.Print("Ability Threat Estimator is disabled in Threat Meter settings.")
         return
     end
-    local f = CreateAbilityWindow()
+    if InCombat() then
+        NS.Print("Ability threat estimation is disabled during combat.")
+        return
+    end
+    local ok, f = pcall(CreateAbilityWindow)
+    if not ok or not f then
+        return
+    end
     RestoreAbilityWindowPos()
-    f:Show()
-    f:Raise()
+    pcall(f.Show, f)
+    pcall(f.Raise, f)
 end
 
 function NS.HideAbilityThreatWindow()
-    if ui.frame and ui.frame:IsShown() then
-        ui.frame:Hide()
+    StopRecalcTicker()
+    if ui.searchBox then
+        ui.searchBox:ClearFocus()
     end
+    if GameTooltip then
+        GameTooltip:Hide()
+    end
+    if ui.frame then
+        if ui.frame:IsShown() then
+            ui.frame:Hide()
+        end
+    end
+    if NS.db then
+        NS.db.abilityWindowShown = false
+    end
+end
+
+-- Combat entry: close the popup, clear pooled estimates, stop any debounce ticker.
+function NS.OnEnterCombatAbilityThreat()
+    needsRecalc = true
+    StopRecalcTicker()
+    NS.HideAbilityThreatWindow()
+    ClearAbilityData()
+    ClearAbilityRows()
 end
 
 function NS.ToggleAbilityThreatWindow()
@@ -1496,6 +1680,8 @@ end
 function NS.ApplyAbilityThreatSettings()
     if not IsEstimatorEnabled() then
         NS.HideAbilityThreatWindow()
+        ClearAbilityData()
+        ClearAbilityRows()
     elseif not InCombat() then
         NS.RecalculateAbilityThreat()
     end
@@ -1506,7 +1692,21 @@ end
 ----------------------------------------------------------------------
 
 local function OnSpellTooltip(tooltip, data)
+    -- Re-entrancy guard: never nest tooltip work (prevents C stack overflow).
+    if inTooltipCallback then
+        return
+    end
     if not tooltip or not data or not data.id or IsSecret(data.id) then
+        return
+    end
+    -- Ignore hidden / shopping / comparison scan tooltips.
+    if tooltip.IsForbidden and tooltip:IsForbidden() then
+        return
+    end
+    if tooltip.IsShown and not tooltip:IsShown() then
+        return
+    end
+    if tooltip == ShoppingTooltip1 or tooltip == ShoppingTooltip2 or tooltip == ItemRefTooltip then
         return
     end
     if InCombat() or not IsEstimatorEnabled() then
@@ -1516,37 +1716,33 @@ local function OnSpellTooltip(tooltip, data)
     if not entry then
         return
     end
-    local multText = FormatMultiplier(entry.multiplier)
-    if entry.isTaunt then
-        tooltip:AddLine(format("Est. Threat: Taunt [%s]", multText), 1, 0.82, 0)
-    else
-        tooltip:AddLine(format(
-            "Est. Threat: %s (Crit: %s) [%s]",
-            FormatThreatNumber(entry.hitThreat),
-            FormatThreatNumber(entry.critThreat),
-            multText
-        ), 1, 0.82, 0)
-    end
+    inTooltipCallback = true
+    pcall(function()
+        local multText = FormatMultiplier(entry.multiplier)
+        if entry.isTaunt then
+            tooltip:AddLine(format("Est. Threat: Taunt [%s]", multText), 1, 0.82, 0)
+        else
+            tooltip:AddLine(format(
+                "Est. Threat: %s (Crit: %s) [%s]",
+                FormatThreatNumber(entry.hitThreat),
+                FormatThreatNumber(entry.critThreat),
+                multText
+            ), 1, 0.82, 0)
+        end
+    end)
+    inTooltipCallback = false
 end
 
 local function HookTooltips()
     if tooltipHooked then
         return
     end
-    if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType and Enum.TooltipDataType.Spell then
-        pcall(TooltipDataProcessor.AddTooltipPostCall, Enum.TooltipDataType.Spell, OnSpellTooltip)
-        tooltipHooked = true
-    elseif GameTooltip and GameTooltip.HookScript and GameTooltip.GetSpell then
-        pcall(GameTooltip.HookScript, GameTooltip, "OnTooltipSetSpell", function(self)
-            if InCombat() or not IsEstimatorEnabled() then
-                return
-            end
-            local _, spellID = self:GetSpell()
-            if spellID then
-                OnSpellTooltip(self, { id = spellID })
-            end
-        end)
-        tooltipHooked = true
+    -- Forever 16001: route through XiusCore TooltipBus (never hook GameTooltip directly).
+    if XiusCore.AddSpellTooltipHandler then
+        local ok = XiusCore:AddSpellTooltipHandler("XiusThreatMeter", 50, OnSpellTooltip)
+        if ok then
+            tooltipHooked = true
+        end
     end
 end
 
@@ -1554,17 +1750,14 @@ end
 -- Events & Initialization
 ----------------------------------------------------------------------
 
-local watcher = CreateFrame("Frame")
-local RECALC_EVENTS = {
+-- Never register COMBAT_LOG_EVENT_UNFILTERED here (ADDON_ACTION_FORBIDDEN on
+-- Forever / Retail 16001). Ability Threat is out-of-combat only; live threat
+-- uses UNIT_THREAT_* in Core.lua. Gear / talent / regen come from XiusCore
+-- InventoryCache, SpecTracker, and CombatGate. Local frame keeps aura + cast.
+watcher = CreateFrame("Frame")
+local LOCAL_EVENTS = {
     "PLAYER_ENTERING_WORLD",
-    "PLAYER_EQUIPMENT_CHANGED",
-    "UPDATE_SHAPESHIFT_FORM",
-    "ACTIVE_TALENT_GROUP_CHANGED",
-    "CHARACTER_POINTS_CHANGED",
-    "PLAYER_TALENT_UPDATE",
-    "TRAIT_CONFIG_UPDATED",
     "SPELLS_CHANGED",
-    "PLAYER_REGEN_ENABLED",
 }
 
 local function QuickAuraSignature()
@@ -1584,7 +1777,13 @@ local function QuickAuraSignature()
     return formID * 10000000 + flags * 100000 + ap * 10 + sp
 end
 
+-- Forward locals so combat deferral and debounce can call each other.
+local RequestRecalc, MarkNeedsRecalc
+
 local function OnWatcherUpdate(self, elapsed)
+    if IsSecret(elapsed) or type(elapsed) ~= "number" then
+        return
+    end
     recalcDelay = recalcDelay - elapsed
     if recalcDelay > 0 then
         return
@@ -1592,26 +1791,59 @@ local function OnWatcherUpdate(self, elapsed)
     recalcPending = false
     self:SetScript("OnUpdate", nil)
     if InCombat() then
-        needsRecalc = true
+        MarkNeedsRecalc()
+        return
+    end
+    -- Only spend CPU while the breakdown is open or a tooltip refresh is needed.
+    if not IsEstimatorEnabled() then
         return
     end
     lastAuraSig = QuickAuraSignature()
     NS.RecalculateAbilityThreat()
 end
 
-local function RequestRecalc(delay)
+function RequestRecalc(delay)
     if InCombat() then
-        needsRecalc = true
+        MarkNeedsRecalc()
         return
     end
     if not IsEstimatorEnabled() then
         return
     end
+    -- Short one-shot debounce for tooltips + open window. Always clears itself.
     recalcDelay = delay or 0.15
     if not recalcPending then
         recalcPending = true
         watcher:SetScript("OnUpdate", OnWatcherUpdate)
     end
+end
+
+local function RunDeferredAbilityRecalc()
+    if needsRecalc then
+        needsRecalc = false
+        RequestRecalc(0.10)
+    end
+end
+
+function MarkNeedsRecalc()
+    if needsRecalc then
+        return
+    end
+    needsRecalc = true
+    StopRecalcTicker()
+    EnsureServices()
+    local gate = AState.combat
+    if gate and gate.Defer then
+        gate:Defer("XiusThreatMeter.AbilityRecalc", RunDeferredAbilityRecalc)
+    end
+end
+
+local function OnServiceDirty()
+    if InCombat() then
+        MarkNeedsRecalc()
+        return
+    end
+    RequestRecalc(0.10)
 end
 
 watcher:SetScript("OnEvent", function(_, event, arg1)
@@ -1620,7 +1852,7 @@ watcher:SetScript("OnEvent", function(_, event, arg1)
             return
         end
         if InCombat() then
-            needsRecalc = true
+            MarkNeedsRecalc()
             return
         end
         if not IsEstimatorEnabled() then
@@ -1634,33 +1866,55 @@ watcher:SetScript("OnEvent", function(_, event, arg1)
         RequestRecalc(0.15)
         return
     end
-    if InCombat() then
-        needsRecalc = true
-        return
-    end
-    if event == "PLAYER_REGEN_ENABLED" then
-        if not needsRecalc then
+    if event == "UNIT_SPELLCAST_SUCCEEDED" then
+        -- Legal Retail cast event (not CLEU). Ignore non-player / secret units.
+        if IsSecret(arg1) or arg1 ~= "player" then
             return
         end
-        needsRecalc = false
+        if InCombat() then
+            MarkNeedsRecalc()
+            return
+        end
+        RequestRecalc(0.20)
+        return
+    end
+    if InCombat() then
+        MarkNeedsRecalc()
+        return
     end
     RequestRecalc(0.10)
 end)
 
 function NS.InitAbilityThreat()
+    EnsureServices()
     HookTooltips()
-    for i = 1, #RECALC_EVENTS do
-        pcall(watcher.RegisterEvent, watcher, RECALC_EVENTS[i])
+    if XiusCore.RegisterCallback then
+        local gearEvent = (XiusCore.Callback and XiusCore.Callback.Gear) or "XIUS_GEAR_UPDATED"
+        local specEvent = (XiusCore.Callback and XiusCore.Callback.Spec) or "XIUS_SPEC_UPDATED"
+        XiusCore:RegisterCallback(gearEvent, AState, OnServiceDirty)
+        XiusCore:RegisterCallback(specEvent, AState, OnServiceDirty)
+    end
+    for i = 1, #LOCAL_EVENTS do
+        pcall(watcher.RegisterEvent, watcher, LOCAL_EVENTS[i])
     end
     if watcher.RegisterUnitEvent then
         pcall(watcher.RegisterUnitEvent, watcher, "UNIT_AURA", "player")
-    end
-    if not InCombat() then
-        lastAuraSig = QuickAuraSignature()
-        NS.RecalculateAbilityThreat()
+        -- Prefer unit-scoped cast success; never use COMBAT_LOG_EVENT_UNFILTERED.
+        pcall(watcher.RegisterUnitEvent, watcher, "UNIT_SPELLCAST_SUCCEEDED", "player")
     else
-        needsRecalc = true
+        pcall(watcher.RegisterEvent, watcher, "UNIT_SPELLCAST_SUCCEEDED")
     end
+    NS.Fn.OpenAbilityThreatWindow = NS.OpenAbilityThreatWindow
+    NS.Fn.HideAbilityThreatWindow = NS.HideAbilityThreatWindow
+    NS.Fn.RecalculateAbilityThreat = NS.RecalculateAbilityThreat
+    if InCombat() then
+        MarkNeedsRecalc()
+        NS.OnEnterCombatAbilityThreat()
+        return
+    end
+    lastAuraSig = QuickAuraSignature()
+    -- Seed estimates once so spell tooltips work before the breakdown is opened.
+    NS.RecalculateAbilityThreat()
     if NS.db and NS.db.abilityWindowShown and IsEstimatorEnabled() then
         NS.OpenAbilityThreatWindow()
     end

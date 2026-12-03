@@ -6,16 +6,28 @@
 local addonName, ns = ...
 local ADDON, NS = addonName, ns
 
-local XiusCore = _G.XiusCore or _G.XiusCoreSettingsLib
-if not XiusCore and C_AddOns and C_AddOns.IsAddOnLoaded then
-    local ok, loaded = pcall(C_AddOns.IsAddOnLoaded, "XiusCore")
-    XiusCore = ok and loaded and true or false
+-- Canonical ns tables: keep file-scope locals under Lua 5.1's safe budget.
+NS.State = NS.State or {}
+NS.Fn = NS.Fn or {}
+NS.Data = NS.Data or {}
+NS.UI = NS.UI or {}
+
+local XiusCore = _G.XiusCore
+if type(XiusCore) ~= "table" then
+    XiusCore = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
 end
-if not XiusCore and IsAddOnLoaded then
-    local ok, loaded = pcall(IsAddOnLoaded, "XiusCore")
-    XiusCore = ok and loaded and true or false
+if type(XiusCore) ~= "table" then
+    local loaded = false
+    if C_AddOns and C_AddOns.IsAddOnLoaded then
+        local ok, value = pcall(C_AddOns.IsAddOnLoaded, "XiusCore")
+        loaded = ok and value and true or false
+    end
+    if not loaded then
+        return
+    end
+    XiusCore = _G.XiusCore or _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
 end
-if not XiusCore then
+if type(XiusCore) ~= "table" then
     return
 end
 
@@ -23,6 +35,7 @@ NS.VERSION = "1.7"
 NS.STYLE_VERSION = 9
 NS.FONT = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
 NS.WHITE = "Interface\\Buttons\\WHITE8X8"
+NS.ICON = "Interface\\Icons\\Ability_Warrior_Challenge"
 
 NS.COLOR = {
     gold = { 1, 209 / 255, 0, 1 },
@@ -143,6 +156,7 @@ function NS.BindCoreDB()
     return XiusThreatMeterDB
 end
 
+-- Merge defaults only into missing keys. Never overwrite a saved 0/false/"" with nil.
 function NS.EnsureDefaults(db)
     db = db or NS.db
     if type(db) ~= "table" then
@@ -157,7 +171,12 @@ end
 
 function NS.InitDB()
     local db = NS.BindCoreDB()
-    if type(db) == "table" and db.showSolo == nil and db.onlyInGroup == true then
+    if type(db) ~= "table" then
+        db = {}
+        XiusThreatMeterDB = db
+    end
+    -- Legacy: onlyInGroup true with no showSolo key means solo was off.
+    if db.showSolo == nil and db.onlyInGroup == true then
         db.showSolo = false
     end
     NS.EnsureDefaults(db)
@@ -175,6 +194,7 @@ function NS.InitDB()
         db.migratedBlizzardSkinV2 = true
     end
     NS.db = db
+    NS.State.db = db
 end
 
 function NS.ResetLayout()
@@ -201,13 +221,54 @@ end
 -- Drawing helpers
 ----------------------------------------------------------------------
 
+local function SettingsLib()
+    return _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
+end
+
+-- Shared charcoal + gold chrome from XiusCore (XiusUISettingsLib).
+function NS.ApplyDarkBackdrop(frame, withGoldBorder)
+    local lib = SettingsLib()
+    if lib and lib.ApplyDarkBackdrop then
+        return lib:ApplyDarkBackdrop(frame, withGoldBorder and true or false)
+    end
+    if not frame or not frame.SetBackdrop then
+        return false
+    end
+    if withGoldBorder then
+        frame:SetBackdrop({
+            bgFile = NS.WHITE,
+            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+            tile = false,
+            edgeSize = 12,
+            insets = { left = 3, right = 3, top = 3, bottom = 3 },
+        })
+        frame:SetBackdropColor(0.07, 0.06, 0.06, 0.96)
+        frame:SetBackdropBorderColor(1, 209 / 255, 0, 0.85)
+    else
+        frame:SetBackdrop(NS.BACKDROP_MENU)
+        frame:SetBackdropColor(0.06, 0.06, 0.08, 0.98)
+        frame:SetBackdropBorderColor(0.45, 0.35, 0.16, 0.9)
+    end
+    return true
+end
+
 function NS.ApplyBackdrop(frame, backdrop, bg, border)
-    if not frame.SetBackdrop then
+    if not frame or not frame.SetBackdrop then
         return
     end
+    -- Prefer shared dark chrome when the caller asks for the suite menu look.
+    if backdrop == NS.BACKDROP_MENU or backdrop == NS.HEADER_BACKDROP then
+        if NS.ApplyDarkBackdrop(frame, true) then
+            return
+        end
+    end
     frame:SetBackdrop(backdrop)
-    frame:SetBackdropColor(bg[1], bg[2], bg[3], bg[4] or 1)
-    frame:SetBackdropBorderColor(border[1], border[2], border[3], border[4] or 1)
+    if bg then
+        frame:SetBackdropColor(bg[1], bg[2], bg[3], bg[4] or 1)
+    end
+    if border then
+        frame:SetBackdropBorderColor(border[1], border[2], border[3], border[4] or 1)
+    end
 end
 
 function NS.ApplyHudChrome(frame)
