@@ -1,16 +1,15 @@
-## Interface: 120100, 120105, 120107, 16001
-## Title: |cffd4a85aXius|r |cffff8c42Threat Meter|r
-## Notes: Group threat meter for modern World of Warcraft. Type /xthreat
-## IconTexture: Interface\Icons\Ability_Warrior_Taunt
+## Interface: 16001
+## Title: |cffFFD100Xius|r Threat Meter
+## Notes: Group threat meter and ability threat estimator for World of Warcraft Forever. Type /xthreat
+## IconTexture: Interface\Icons\Ability_Warrior_DefensiveStance
 ## Author: Xius
-## Version: 1.7.1
+## Version: 1.7.2
 ## SavedVariables: XiusThreatMeterDB
 ## LoadSavedVariablesFirst: 1
-## Category: User Interface
 ## Group: XiusCore
 ## X-Part-Of: XiusCore
-## AllowLoadGameType: standard, forever, camelot
 ## Dependencies: XiusCore
+## AllowLoadGameType: forever, camelot
 
 Config.lua
 Core.lua

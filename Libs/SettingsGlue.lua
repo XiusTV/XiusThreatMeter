@@ -169,7 +169,7 @@ local function BuildGeneral(api, db)
         Apply()
     end)
     api:AddSlider("Background opacity", 0, 1, 0.05, function()
-        return db.bgAlpha or 1
+        return db.bgAlpha or 0.85
     end, function(value)
         db.bgAlpha = Snap(value, 0.05, 0, 1)
         Apply()
@@ -308,6 +308,27 @@ local function BuildAlerts(api, db)
         db.roleMode = value
         Apply()
     end, "Auto uses your group role or main-tank assignment. Tank warns when someone else contests or takes aggro. DPS & Healer warns as you approach the tank's threat.")
+    Toggle(api, db, "tankModeHighlight", "Tank Mode aggro indicator", "In Tank Mode, keeps your class color on the bar fill while showing a subtle shield and gold inner border when holding aggro, and flashes an amber/red warning border when another player climbs above 85% of your threat or takes aggro.")
+    api:AddCheckbox("Override bar fill color in Tank Mode", function()
+        return db.tankModeFillOverride == true
+    end, function(value)
+        db.tankModeFillOverride = value and true or false
+        Apply()
+    end, "Optional (off by default): replaces your class color with green (safe), amber (>85% rival threat), or red (95%+ or aggro lost) on the bar fill while in Tank Mode.")
+    Toggle(api, db, "showPullTick", "Show 110% / 130% pull-aggro tick", "Draws a gold pull-aggro threshold marker on threat bars for non-tanks and glows the bar when approaching pull aggro.")
+    api:AddDropdown("Pull-aggro threshold", {
+        { value = "auto", text = "Auto (110% Melee / 130% Ranged)" },
+        { value = "melee", text = "Melee (110%)" },
+        { value = "ranged", text = "Ranged (130%)" },
+    }, function()
+        if db.pullThresholdMode == "melee" or db.pullThresholdMode == "ranged" then
+            return db.pullThresholdMode
+        end
+        return "auto"
+    end, function(value)
+        db.pullThresholdMode = value
+        Apply()
+    end, "Sets where the pull-aggro tick line and glow warning trigger for non-tanks.")
 
     api:AddSection("Aggro Warning")
     Toggle(api, db, "warnEnabled", "Warn me before I pull aggro", "Master switch for the aggro warning. When the client hides exact threat numbers, the warning follows the game's own aggro state instead of the threshold.")

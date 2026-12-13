@@ -71,9 +71,9 @@ NS.Data.MOB_TOKEN_GUID = {
 }
 -- Combat redraws ~18 FPS. No COMBAT_LOG_EVENT_UNFILTERED (forbidden on 16001).
 NS.Data.C = {
-    TITLE_HEIGHT = 28,
-    HUD_INSET = 1,
-    BUTTON_SIZE = 22,
+    TITLE_HEIGHT = 22,
+    HUD_INSET = 0,
+    BUTTON_SIZE = 16,
     BUTTON_GAP = 3,
     SIDE_PAD = 4,
     MIN_WIDTH = 170,
@@ -90,7 +90,8 @@ NS.Data.C = {
     ID_POOL_CAP = 96,
     RATE_POOL_CAP = 64,
 }
-NS.Data.C.FRAME_CHROME = NS.Data.C.TITLE_HEIGHT
+-- Minimized height = title bar (header is flush: 0px inset, hairline drawn on top).
+NS.Data.C.FRAME_CHROME = NS.Data.C.TITLE_HEIGHT + 2 * NS.Data.C.HUD_INSET
 NS.Data.C.EVENT_THROTTLE = NS.Data.C.RENDER_INTERVAL
 NS.Data.formatCache = NS.Data.formatCache or {}
 
@@ -169,10 +170,17 @@ function NS.Fn.IsSecret(v)
         return false
     end
     local issecretvalue = _G.issecretvalue
+    local issecrettable = _G.issecrettable
     local canaccessvalue = _G.canaccessvalue
     if issecretvalue then
         local ok, secret = pcall(issecretvalue, v)
         if not ok or secret then
+            return true
+        end
+    end
+    if issecrettable then
+        local ok, secret = pcall(issecrettable, v)
+        if ok and secret then
             return true
         end
     end
@@ -355,13 +363,13 @@ function NS.Fn.SanitizeDB()
         return n
     end
     DB.scale = SnapStep(DB.scale, 0.05, 0.5, 2, 1)
-    DB.bgAlpha = SnapStep(DB.bgAlpha, 0.05, 0, 1, 1)
+    DB.bgAlpha = SnapStep(DB.bgAlpha, 0.01, 0, 1, 0.96)
     DB.barHeight = SnapStep(DB.barHeight, 1, 12, 32, 19)
-    DB.barSpacing = SnapStep(DB.barSpacing, 1, 0, 8, 2)
+    DB.barSpacing = SnapStep(DB.barSpacing, 1, 0, 8, 1)
     DB.width = SnapStep(DB.width, 1, C.MIN_WIDTH, C.MAX_WIDTH, 250)
     DB.height = SnapStep(DB.height, 1, C.MIN_HEIGHT, C.MAX_HEIGHT, 190)
     DB.warnThreshold = SnapStep(DB.warnThreshold, 5, 50, 100, 90)
-    DB.fontSize = SnapStep(DB.fontSize, 1, 8, 18, 11)
+    DB.fontSize = SnapStep(DB.fontSize, 1, 8, 18, 10)
     if DB.mode ~= "focus" and DB.mode ~= "target" then
         DB.mode = "target"
     end
@@ -399,11 +407,14 @@ function NS.Fn.SanitizeDB()
     DB.showParty = FlagDefaultTrue(DB.showParty)
     DB.showRaid = FlagDefaultTrue(DB.showRaid)
     DB.hideOutOfCombat = Flag(DB.hideOutOfCombat)
+    DB.hideWhileResting = Flag(DB.hideWhileResting)
     DB.onlyWithThreat = Flag(DB.onlyWithThreat)
     DB.onlyInGroup = not DB.showSolo
     DB.warnEnabled = FlagDefaultTrue(DB.warnEnabled)
     DB.warnVisual = FlagDefaultTrue(DB.warnVisual)
     DB.warnSound = FlagDefaultTrue(DB.warnSound)
+    DB.tankModeHighlight = FlagDefaultTrue(DB.tankModeHighlight)
+    DB.tankModeFillOverride = Flag(DB.tankModeFillOverride)
     DB.enableAbilityThreatEstimator = FlagDefaultTrue(DB.enableAbilityThreatEstimator)
     DB.abilityWindowShown = Flag(DB.abilityWindowShown)
     DB.abilityHighestRankOnly = FlagDefaultTrue(DB.abilityHighestRankOnly)
@@ -420,19 +431,47 @@ function NS.Fn.SanitizeDB()
 end
 
 function NS.Fn.GetClassRGB(class)
-    if NS.Fn.IsSecret(class) or not class then
+    if NS.Fn.IsSecret(class) or type(class) ~= "string" or class == "" then
         return 0.6, 0.6, 0.6
     end
-    local t = (CUSTOM_CLASS_COLORS and CUSTOM_CLASS_COLORS[class])
-        or (RAID_CLASS_COLORS and RAID_CLASS_COLORS[class])
+    -- Prefer 16001 C_ClassColor.GetClassColor with fallback to RAID_CLASS_COLORS
+    -- and static defaults so Druid ("DRUID") always resolves to #FF7C0A (1.0, 0.49, 0.04).
+    if C_ClassColor and C_ClassColor.GetClassColor then
+        local ok, color = pcall(C_ClassColor.GetClassColor, class)
+        if ok and color and not NS.Fn.IsSecret(color) then
+            if color.GetRGB then
+                local okRGB, r, g, b = pcall(color.GetRGB, color)
+                if okRGB and not NS.Fn.IsSecret(r) and not NS.Fn.IsSecret(g) and not NS.Fn.IsSecret(b)
+                    and type(r) == "number" and type(g) == "number" and type(b) == "number" then
+                    return r, g, b
+                end
+            elseif not NS.Fn.IsSecret(color.r) and not NS.Fn.IsSecret(color.g) and not NS.Fn.IsSecret(color.b)
+                and type(color.r) == "number" and type(color.g) == "number" and type(color.b) == "number" then
+                return color.r, color.g, color.b
+            end
+        end
+    end
+    local t = (RAID_CLASS_COLORS and RAID_CLASS_COLORS[class])
+        or (CUSTOM_CLASS_COLORS and CUSTOM_CLASS_COLORS[class])
         or NS.Data.FALLBACK_CLASS_COLORS[class]
-    if t then
+    if t and not NS.Fn.IsSecret(t.r) and not NS.Fn.IsSecret(t.g) and not NS.Fn.IsSecret(t.b)
+        and type(t.r) == "number" and type(t.g) == "number" and type(t.b) == "number" then
         return t.r, t.g, t.b
     end
     return 0.6, 0.6, 0.6
 end
 
 function NS.Fn.InRaid()
+    if XiusCore and XiusCore.UseService then
+        local rb = NS.State.rosterBus
+        if rb == nil then
+            rb = XiusCore:UseService("RosterBus") or false
+            NS.State.rosterBus = rb
+        end
+        if rb and rb.IsInRaid then
+            return rb:IsInRaid()
+        end
+    end
     if IsInRaid then
         local ok, r = pcall(IsInRaid)
         if ok and not NS.Fn.IsSecret(r) then
@@ -444,6 +483,16 @@ function NS.Fn.InRaid()
 end
 
 function NS.Fn.InGroup()
+    if XiusCore and XiusCore.UseService then
+        local rb = NS.State.rosterBus
+        if rb == nil then
+            rb = XiusCore:UseService("RosterBus") or false
+            NS.State.rosterBus = rb
+        end
+        if rb and rb.IsInGroup then
+            return rb:IsInGroup()
+        end
+    end
     if IsInGroup then
         local ok, g = pcall(IsInGroup)
         if ok and not NS.Fn.IsSecret(g) then
@@ -467,6 +516,17 @@ function NS.Fn.RefreshRoster()
     else
         rosterMode = "solo"
     end
+end
+
+function NS.Fn.PlayerIsResting()
+    if not IsResting then
+        return false
+    end
+    local ok, resting = pcall(IsResting)
+    if not ok or NS.Fn.IsSecret(resting) then
+        return false
+    end
+    return resting and true or false
 end
 
 function NS.Fn.IsRosterAllowed()
@@ -949,6 +1009,11 @@ function NS.Fn.AddUnit(unit, mob, isPet)
 
     local e
     if isPet and not DB.showPets then
+        if heldPet then
+            wipe(heldPet)
+            NS.Fn.ReleaseToPool(pool, heldPet, C.POOL_CAP)
+            heldPet = nil
+        end
         e = remove(pool)
         if e then
             wipe(e)
@@ -1284,11 +1349,14 @@ function NS.Fn.ApplyRowChrome(row)
         row.bar.bg:SetTexture(tex)
         row.cr, row.cg, row.cb = nil, nil, nil
     end
-    local size = (DB and DB.fontSize) or 11
+    local size = (DB and DB.fontSize) or 10
     if row.fontSize ~= size then
         row.fontSize = size
-        NS.SetFont(row.name, size, "")
-        NS.SetFont(row.value, size, "")
+        -- GameFontHighlightSmall base, re-sized with a crisp 1px outline.
+        row.name:SetFontObject("GameFontHighlightSmall")
+        row.value:SetFontObject("GameFontHighlightSmall")
+        NS.SetFont(row.name, size, "OUTLINE")
+        NS.SetFont(row.value, size, "OUTLINE")
         row.name:SetTextColor(1, 1, 1, 1)
         row.value:SetTextColor(1, 1, 1, 1)
     end
@@ -1313,8 +1381,9 @@ end
 
 function NS.Fn.CreateFramedBox(parent)
     local box = {}
+    -- 1px black hairline only; the inner fill stays invisible (icon/bar paint over it).
     box.edge = NS.SolidTexture(parent, "BACKGROUND", 0, COLOR.rowEdge)
-    box.inner = NS.SolidTexture(parent, "BACKGROUND", 1, { 0, 0, 0, 1 })
+    box.inner = NS.SolidTexture(parent, "BACKGROUND", 1, { 0, 0, 0, 0 })
     return box
 end
 
@@ -1341,13 +1410,11 @@ function NS.Fn.CreateRow(index)
     row.icon:SetPoint("BOTTOMRIGHT", row.iconSlot, "BOTTOMRIGHT", -1, 1)
     row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 
+    -- Flat status bar: no box/border, the fill runs edge to edge.
     row.barSlot = CreateFrame("Frame", nil, row)
-    row.barBox = NS.Fn.CreateFramedBox(row.barSlot)
-    NS.Fn.AnchorFramedBox(row.barBox, row.barSlot, row.barSlot)
 
     row.bar = CreateFrame("StatusBar", nil, row.barSlot)
-    row.bar:SetPoint("TOPLEFT", row.barSlot, "TOPLEFT", 1, -1)
-    row.bar:SetPoint("BOTTOMRIGHT", row.barSlot, "BOTTOMRIGHT", -1, 1)
+    row.bar:SetAllPoints(row.barSlot)
     row.bar:SetMinMaxValues(0, 1)
     row.bar:SetValue(0)
 
@@ -1355,13 +1422,93 @@ function NS.Fn.CreateRow(index)
     row.bar.bg:SetAllPoints()
 
     row.gloss = row.barSlot:CreateTexture(nil, "ARTWORK", nil, 2)
-    row.gloss:SetPoint("TOPLEFT", row.barSlot, "TOPLEFT", 1, -1)
-    row.gloss:SetPoint("BOTTOMRIGHT", row.barSlot, "BOTTOMRIGHT", -1, 1)
-    NS.SetGradient(row.gloss, "VERTICAL", { 0, 0, 0 }, 0.32, { 1, 1, 1 }, 0.20)
+    row.gloss:SetAllPoints(row.barSlot)
+    NS.SetGradient(row.gloss, "VERTICAL", { 0, 0, 0 }, 0.18, { 1, 1, 1 }, 0.08)
+
+    -- 110% (melee) / 130% (ranged) pull-aggro threshold tick line + bar glow warning
+    row.pullTick = row.bar:CreateTexture(nil, "OVERLAY", nil, 3)
+    row.pullTick:SetTexture(WHITE)
+    row.pullTick:SetWidth(2)
+    row.pullTick:SetVertexColor(1, 209 / 255, 0, 0.95)
+    row.pullTick:Hide()
+
+    row.warnGlow = row.barSlot:CreateTexture(nil, "OVERLAY", nil, 1)
+    row.warnGlow:SetTexture(WHITE)
+    row.warnGlow:SetBlendMode("ADD")
+    row.warnGlow:SetAllPoints(row.barSlot)
+    row.warnGlow:SetVertexColor(1, 0.25, 0.20, 0.28)
+    row.warnGlow:Hide()
+    if row.warnGlow.CreateAnimationGroup then
+        local ag = row.warnGlow:CreateAnimationGroup()
+        ag:SetLooping("REPEAT")
+        local a1 = ag:CreateAnimation("Alpha")
+        a1:SetFromAlpha(0.18)
+        a1:SetToAlpha(0.58)
+        a1:SetDuration(0.45)
+        a1:SetOrder(1)
+        local a2 = ag:CreateAnimation("Alpha")
+        a2:SetFromAlpha(0.58)
+        a2:SetToAlpha(0.18)
+        a2:SetDuration(0.45)
+        a2:SetOrder(2)
+        row.warnPulse = ag
+    end
+
+    -- Tank Mode subtle inner border (steady gold for solid aggro; flashing amber/red above 85% rival threat)
+    row.tankBorder = CreateFrame("Frame", nil, row.barSlot)
+    row.tankBorder:SetAllPoints(row.barSlot)
+    row.tankBorder:SetFrameLevel(row.bar:GetFrameLevel() + 1)
+    row.tankBorderEdges = {}
+    local tbTop = row.tankBorder:CreateTexture(nil, "OVERLAY", nil, 4)
+    tbTop:SetTexture(WHITE)
+    tbTop:SetPoint("TOPLEFT", row.tankBorder, "TOPLEFT", 0, 0)
+    tbTop:SetPoint("TOPRIGHT", row.tankBorder, "TOPRIGHT", 0, 0)
+    tbTop:SetHeight(1)
+    local tbBottom = row.tankBorder:CreateTexture(nil, "OVERLAY", nil, 4)
+    tbBottom:SetTexture(WHITE)
+    tbBottom:SetPoint("BOTTOMLEFT", row.tankBorder, "BOTTOMLEFT", 0, 0)
+    tbBottom:SetPoint("BOTTOMRIGHT", row.tankBorder, "BOTTOMRIGHT", 0, 0)
+    tbBottom:SetHeight(1)
+    local tbLeft = row.tankBorder:CreateTexture(nil, "OVERLAY", nil, 4)
+    tbLeft:SetTexture(WHITE)
+    tbLeft:SetPoint("TOPLEFT", row.tankBorder, "TOPLEFT", 0, 0)
+    tbLeft:SetPoint("BOTTOMLEFT", row.tankBorder, "BOTTOMLEFT", 0, 0)
+    tbLeft:SetWidth(1)
+    local tbRight = row.tankBorder:CreateTexture(nil, "OVERLAY", nil, 4)
+    tbRight:SetTexture(WHITE)
+    tbRight:SetPoint("TOPRIGHT", row.tankBorder, "TOPRIGHT", 0, 0)
+    tbRight:SetPoint("BOTTOMRIGHT", row.tankBorder, "BOTTOMRIGHT", 0, 0)
+    tbRight:SetWidth(1)
+    row.tankBorderEdges[1] = tbTop
+    row.tankBorderEdges[2] = tbBottom
+    row.tankBorderEdges[3] = tbLeft
+    row.tankBorderEdges[4] = tbRight
+    if row.tankBorder.CreateAnimationGroup then
+        local tag = row.tankBorder:CreateAnimationGroup()
+        tag:SetLooping("REPEAT")
+        local ta1 = tag:CreateAnimation("Alpha")
+        ta1:SetFromAlpha(0.28)
+        ta1:SetToAlpha(1.0)
+        ta1:SetDuration(0.42)
+        ta1:SetOrder(1)
+        local ta2 = tag:CreateAnimation("Alpha")
+        ta2:SetFromAlpha(1.0)
+        ta2:SetToAlpha(0.28)
+        ta2:SetDuration(0.42)
+        ta2:SetOrder(2)
+        row.tankBorderPulse = tag
+    end
+    row.tankBorder:Hide()
 
     row.textLayer = CreateFrame("Frame", nil, row.barSlot)
     row.textLayer:SetAllPoints(row.barSlot)
     row.textLayer:SetFrameLevel(row.bar:GetFrameLevel() + 2)
+
+    row.tankShield = row.textLayer:CreateTexture(nil, "OVERLAY", nil, 2)
+    row.tankShield:SetTexture("Interface\\GroupFrame\\UI-Group-MainTankIcon")
+    row.tankShield:SetSize(11, 11)
+    row.tankShield:SetPoint("LEFT", row.barSlot, "LEFT", 3, 0)
+    row.tankShield:Hide()
 
     row.name = row.textLayer:CreateFontString(nil, "OVERLAY")
     row.name:SetJustifyH("LEFT")
@@ -1418,6 +1565,13 @@ function NS.Fn.LayoutRow(row, index)
     end
 end
 
+function NS.Fn.SafeNum(v, fallback)
+    if NS.Fn.IsSecret(v) or type(v) ~= "number" then
+        return fallback
+    end
+    return v
+end
+
 function NS.Fn.LayoutRows()
     if not ui.body or DB.minimized then
         return
@@ -1425,7 +1579,7 @@ function NS.Fn.LayoutRows()
     local h, sp = DB.barHeight, DB.barSpacing
     local icons = DB.showIcons and true or false
     local growth = DB.barGrowth == "up" and "up" or "down"
-    local bodyH = ui.body:GetHeight() or 0
+    local bodyH = NS.Fn.SafeNum(ui.body:GetHeight(), 0)
     local denom = h + sp
     if denom < 1 then
         denom = 1
@@ -1544,22 +1698,218 @@ function NS.Fn.PaintSecretText(fs, showValues, value, pct)
     end
 end
 
+NS.Data.RANGED_CLASSES = {
+    HUNTER = true,
+    MAGE = true,
+    PRIEST = true,
+    WARLOCK = true,
+}
+
+function NS.Fn.GetPullThreshold()
+    local mode = DB and DB.pullThresholdMode
+    if mode == "melee" then
+        return 1.10
+    end
+    if mode == "ranged" then
+        return 1.30
+    end
+    local pClass
+    if UnitClass then
+        local okC, _, cls = pcall(UnitClass, "player")
+        pClass = (okC and not NS.Fn.IsSecret(cls) and type(cls) == "string") and cls or nil
+    end
+    if pClass and NS.Data.RANGED_CLASSES[pClass] then
+        return 1.30
+    end
+    if pClass == "DRUID" or pClass == "SHAMAN" then
+        local mob = NS.Fn.GetMobUnit and NS.Fn.GetMobUnit()
+        if mob and CheckInteractDistance then
+            local okR, near = pcall(CheckInteractDistance, mob, 3)
+            if okR and not NS.Fn.IsSecret(near) and near == false then
+                return 1.30
+            end
+        end
+    end
+    return 1.10
+end
+
+function NS.Fn.SetRowGlow(row, mode)
+    if not row or not row.warnGlow then
+        return
+    end
+    if row.glowMode == mode then
+        return
+    end
+    row.glowMode = mode
+    if mode == "hot" then
+        row.warnGlow:SetVertexColor(1, 0.22, 0.18, 0.34)
+        row.warnGlow:Show()
+        if row.warnPulse and not row.warnPulse:IsPlaying() then
+            row.warnPulse:Play()
+        end
+    elseif mode == "warm" then
+        row.warnGlow:SetVertexColor(1, 209 / 255, 0, 0.24)
+        row.warnGlow:Show()
+        if row.warnPulse and row.warnPulse:IsPlaying() then
+            row.warnPulse:Stop()
+        end
+        row.warnGlow:SetAlpha(1)
+    else
+        if row.warnPulse and row.warnPulse:IsPlaying() then
+            row.warnPulse:Stop()
+        end
+        row.warnGlow:Hide()
+    end
+end
+
+function NS.Fn.SetRowTankIndicator(row, state, showShield)
+    if not row or not row.tankBorder then
+        return
+    end
+    local wantShield = (state ~= nil) and (showShield and true or false)
+    if row.tankIndState == state and row.tankShieldShown == wantShield then
+        return
+    end
+    row.tankIndState = state
+    if row.tankShieldShown ~= wantShield then
+        row.tankShieldShown = wantShield
+        if row.tankShield then
+            row.tankShield:SetShown(wantShield)
+        end
+        if row.name and row.barSlot then
+            row.name:ClearAllPoints()
+            row.name:SetPoint("LEFT", row.barSlot, "LEFT", wantShield and 17 or 4, 0)
+            row.name:SetPoint("RIGHT", row.value, "LEFT", -4, 0)
+        end
+    end
+    if not state then
+        if row.tankBorderPulse and row.tankBorderPulse:IsPlaying() then
+            row.tankBorderPulse:Stop()
+        end
+        row.tankBorder:Hide()
+        return
+    end
+    local r, g, b, a, thick, flash
+    if state == "red" then
+        local c = COLOR.tankRed
+        r, g, b, a, thick, flash = c[1], c[2], c[3], 1.0, 2, true
+        if row.tankShield and wantShield then
+            row.tankShield:SetVertexColor(1, 0.35, 0.30, 1)
+        end
+    elseif state == "amber" then
+        local c = COLOR.tankAmber
+        r, g, b, a, thick, flash = c[1], c[2], c[3], 0.96, 2, true
+        if row.tankShield and wantShield then
+            row.tankShield:SetVertexColor(1, 0.80, 0.22, 1)
+        end
+    else
+        local c = COLOR.tankSafeBorder
+        r, g, b, a, thick, flash = c[1], c[2], c[3], c[4] or 0.62, 1, false
+        if row.tankShield and wantShield then
+            row.tankShield:SetVertexColor(1, 0.92, 0.55, 0.95)
+        end
+    end
+    local edges = row.tankBorderEdges
+    if edges then
+        edges[1]:SetHeight(thick)
+        edges[2]:SetHeight(thick)
+        edges[3]:SetWidth(thick)
+        edges[4]:SetWidth(thick)
+        for idx = 1, 4 do
+            edges[idx]:SetVertexColor(r, g, b, a)
+        end
+    end
+    row.tankBorder:Show()
+    if flash then
+        if row.tankBorderPulse and not row.tankBorderPulse:IsPlaying() then
+            row.tankBorderPulse:Play()
+        end
+    else
+        if row.tankBorderPulse and row.tankBorderPulse:IsPlaying() then
+            row.tankBorderPulse:Stop()
+        end
+        row.tankBorder:SetAlpha(1)
+    end
+end
+
 function NS.Fn.Render()
     if not ui.body or not ui.frame or not ui.frame:IsShown() or DB.minimized then
         return
     end
     NS.Fn.LayoutRows()
     local top = 0
+    local tankThreat = 0
     for i = 1, #data do
         local entry = data[i]
-        if entry and not entry.secret and not NS.Fn.IsSecret(entry.value) and type(entry.value) == "number" and entry.value > top then
-            top = entry.value
+        if entry and not entry.secret and not NS.Fn.IsSecret(entry.value) and type(entry.value) == "number" then
+            if entry.value > top then
+                top = entry.value
+            end
+            if entry.isTanking and entry.value > tankThreat then
+                tankThreat = entry.value
+            end
         end
     end
+    if tankThreat <= 0 then
+        tankThreat = top
+    end
+    local actingTank = NS.Fn.ActingAsTank()
+    local pullMult = NS.Fn.GetPullThreshold()
+    local showPullTick = (not actingTank) and (DB.showPullTick ~= false)
+    local tankHighlight = actingTank and (DB.tankModeHighlight ~= false)
+    local tankFillOverride = tankHighlight and (DB.tankModeFillOverride == true)
     local barMax = top > 0 and top or 100
+    if showPullTick and tankThreat > 0 then
+        -- Leave slight 5% headroom past 110% / 130% pull line so the tick sits crisply inside the bar.
+        local scaledMax = tankThreat * (pullMult + 0.05)
+        if scaledMax > barMax then
+            barMax = scaledMax
+        end
+    end
+
+    -- Tank Mode lead calculation: highest rival threat relative to your threat (>85% amber, >=95% or lost aggro red)
+    local tankState = nil
+    if tankHighlight and playerEntry then
+        local lostAggro = not playerEntry.isTanking
+        local maxRivalRatio = 0
+        local pVal = (not playerEntry.secret and not NS.Fn.IsSecret(playerEntry.value) and type(playerEntry.value) == "number" and playerEntry.value > 0) and playerEntry.value or nil
+        for i = 1, #data do
+            local other = data[i]
+            if other and other ~= playerEntry and other ~= petEntry then
+                if other.isTanking then
+                    lostAggro = true
+                end
+                if pVal and not other.secret and not NS.Fn.IsSecret(other.value) and type(other.value) == "number" then
+                    local ratio = other.value / pVal
+                    if ratio > maxRivalRatio then
+                        maxRivalRatio = ratio
+                    end
+                elseif not other.secret then
+                    local opct = NS.Fn.PlainPct(other)
+                    if opct and (opct / 100) > maxRivalRatio then
+                        maxRivalRatio = opct / 100
+                    end
+                elseif (other.status or 0) >= 1 and maxRivalRatio < 0.90 then
+                    maxRivalRatio = 0.90
+                end
+            end
+        end
+        if playerEntry.secret and playerEntry.status == 2 and maxRivalRatio < 0.88 then
+            maxRivalRatio = 0.88
+        end
+        if lostAggro or maxRivalRatio >= 0.95 then
+            tankState = "red"
+        elseif maxRivalRatio > 0.85 then
+            tankState = "amber"
+        else
+            tankState = "safe"
+        end
+    end
+
     local showValues = DB.showValues and true or false
     local showTPS = DB.showTPS ~= false
     local useClassColors = DB.classColors ~= false
+    local warnThreshold = DB.warnThreshold or 90
     local n = ui.numRows
     for i = 1, n do
         local row = ui.rows[i]
@@ -1567,7 +1917,22 @@ function NS.Fn.Render()
         if row and e then
             local nameChanged = false
             local r, g, b
-            if e.isPet then
+            local glowMode = nil
+            local rowTankState = nil
+            if tankHighlight and e.isPlayer and tankState then
+                rowTankState = tankState
+            end
+            if tankFillOverride and e.isPlayer and tankState then
+                if tankState == "safe" then
+                    r, g, b = COLOR.tankSafe[1], COLOR.tankSafe[2], COLOR.tankSafe[3]
+                elseif tankState == "amber" then
+                    r, g, b = COLOR.tankAmber[1], COLOR.tankAmber[2], COLOR.tankAmber[3]
+                    glowMode = "warm"
+                else
+                    r, g, b = COLOR.tankRed[1], COLOR.tankRed[2], COLOR.tankRed[3]
+                    glowMode = "hot"
+                end
+            elseif e.isPet then
                 r, g, b = e.r or 0.35, e.g or 0.75, e.b or 0.35
             elseif useClassColors then
                 r, g, b = e.r or 0.6, e.g or 0.6, e.b or 0.6
@@ -1575,7 +1940,7 @@ function NS.Fn.Render()
                 local pct = NS.Fn.PlainPct(e)
                 if e.isTanking then
                     r, g, b = 0.85, 0.22, 0.20
-                elseif pct and pct >= (DB.warnThreshold or 90) then
+                elseif pct and pct >= warnThreshold then
                     r, g, b = 0.95, 0.55, 0.12
                 elseif e.isPlayer then
                     r, g, b = 0.92, 0.76, 0.24
@@ -1587,6 +1952,57 @@ function NS.Fn.Render()
                 row.cr, row.cg, row.cb = r, g, b
                 row.bar:SetStatusBarColor(r * C.BAR_FILL, g * C.BAR_FILL, b * C.BAR_FILL, 1)
                 row.bar.bg:SetVertexColor(r * C.BAR_BACK, g * C.BAR_BACK, b * C.BAR_BACK, 1)
+            end
+
+            -- Non-tank pull-aggro glow warning (works for both plain and 16001 secret threat values)
+            if not actingTank and DB.warnEnabled and DB.warnVisual ~= false and not e.isTanking and (e.isPlayer or (DB.warnPets ~= false and e == petEntry)) then
+                if e.secret then
+                    if e.status == 1 then
+                        glowMode = "hot"
+                    end
+                else
+                    local pct = NS.Fn.PlainPct(e) or 0
+                    local pullRatio = (tankThreat > 0 and type(e.value) == "number") and (e.value / (tankThreat * pullMult)) or (pct / 100)
+                    if pct >= warnThreshold or pullRatio >= 0.92 then
+                        glowMode = "hot"
+                    elseif pct >= (warnThreshold - 15) or pullRatio >= 0.78 then
+                        glowMode = "warm"
+                    end
+                end
+            end
+            NS.Fn.SetRowGlow(row, glowMode)
+            NS.Fn.SetRowTankIndicator(row, rowTankState, e.isTanking)
+
+            -- Position 110% (melee) / 130% (ranged) pull-aggro tick line on the bar
+            if row.pullTick then
+                if showPullTick and not e.isTanking then
+                    local barW = NS.Fn.SafeNum(row.bar:GetWidth(), 0)
+                    local frac
+                    if e.secret then
+                        frac = 0.95
+                    elseif tankThreat > 0 and barMax > 0 then
+                        frac = (tankThreat * pullMult) / barMax
+                    end
+                    if frac and barW > 12 and frac > 0.05 and frac <= 1.0 then
+                        local tickX = floor(barW * frac + 0.5)
+                        if row.lastTickX ~= tickX then
+                            row.lastTickX = tickX
+                            row.pullTick:ClearAllPoints()
+                            row.pullTick:SetPoint("TOP", row.bar, "TOPLEFT", tickX, 0)
+                            row.pullTick:SetPoint("BOTTOM", row.bar, "BOTTOMLEFT", tickX, 0)
+                        end
+                        if glowMode == "hot" then
+                            row.pullTick:SetVertexColor(1, 0.25, 0.20, 1)
+                        else
+                            row.pullTick:SetVertexColor(1, 209 / 255, 0, 0.92)
+                        end
+                        row.pullTick:Show()
+                    else
+                        row.pullTick:Hide()
+                    end
+                else
+                    row.pullTick:Hide()
+                end
             end
             if e.secret then
                 if not row.secretMode then
@@ -1697,6 +2113,11 @@ function NS.Fn.Render()
             end
         elseif row then
             row.entry = nil
+            NS.Fn.SetRowGlow(row, nil)
+            NS.Fn.SetRowTankIndicator(row, nil, false)
+            if row.pullTick then
+                row.pullTick:Hide()
+            end
             if hoveredRow == row then
                 hoveredRow = nil
                 NS.Fn.HideTooltip()
@@ -1710,6 +2131,11 @@ function NS.Fn.Render()
         local row = ui.rows[i]
         if row:IsShown() then
             row.entry = nil
+            NS.Fn.SetRowGlow(row, nil)
+            NS.Fn.SetRowTankIndicator(row, nil, false)
+            if row.pullTick then
+                row.pullTick:Hide()
+            end
             if hoveredRow == row then
                 hoveredRow = nil
                 NS.Fn.HideTooltip()
@@ -1726,17 +2152,29 @@ end
 -- Always stored as the window's top-left corner so minimizing collapses upward.
 function NS.Fn.SavePosition()
     local f = ui.frame
-    local left, top = f:GetLeft(), f:GetTop()
+    local left, top = NS.Fn.SafeNum(f:GetLeft()), NS.Fn.SafeNum(f:GetTop())
     if not left or not top then
         return
     end
     DB.point = { "TOPLEFT", "BOTTOMLEFT", left, top }
+    if f.SetDontSavePosition then
+        pcall(f.SetDontSavePosition, f, true)
+    end
+    if f.SetUserPlaced then
+        pcall(f.SetUserPlaced, f, false)
+    end
     f:ClearAllPoints()
     f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
 end
 
 function NS.Fn.RestorePosition()
     local f = ui.frame
+    if f.SetDontSavePosition then
+        pcall(f.SetDontSavePosition, f, true)
+    end
+    if f.SetUserPlaced then
+        pcall(f.SetUserPlaced, f, false)
+    end
     local p = DB.point
     f:SetSize(DB.width, DB.height)
     f:ClearAllPoints()
@@ -1754,6 +2192,9 @@ function NS.Fn.ShouldShow()
         return false
     end
     if DB.hideOutOfCombat and not inCombat then
+        return false
+    end
+    if DB.hideWhileResting and not inCombat and NS.Fn.PlayerIsResting() then
         return false
     end
     if DB.onlyWithThreat and #data == 0 then
@@ -1820,25 +2261,20 @@ function NS.Fn.ApplyMinimized()
     local minimized = DB.minimized and true or false
     if ui.minState ~= minimized then
         ui.minState = minimized
-        btn.icon:ClearAllPoints()
         if minimized then
-            btn.icon:SetPoint("CENTER", btn, "CENTER", 0, 0)
             ui.body:Hide()
-            f.bgTex:Hide()
-            btn.plus:Show()
+            if f.bgTex then f.bgTex:Hide() end
         else
-            btn.icon:SetPoint("BOTTOM", btn, "BOTTOM", 0, 4)
             ui.body:Show()
-            f.bgTex:Show()
-            btn.plus:Hide()
+            if f.bgTex then f.bgTex:Show() end
         end
-        if ui.menuBtn and ui.menuBtn.icon then
-            ui.menuBtn.icon:SetTexture(minimized and "Interface\\Buttons\\UI-SpellbookIcon-NextPage-Up" or "Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up")
-            ui.menuBtn.icon:SetVertexColor(1, 0.86, 0.18, 1)
+        if NS.SetMinimizeButtonAtlas then
+            NS.SetMinimizeButtonAtlas(btn, minimized)
         end
     end
     local wantH = minimized and C.FRAME_CHROME or DB.height
-    if abs((f:GetHeight() or 0) - wantH) > 0.5 then
+    local curH = NS.Fn.SafeNum(f:GetHeight(), 0)
+    if abs(curH - wantH) > 0.5 then
         f:SetHeight(wantH)
     end
     NS.Fn.UpdateGrip()
@@ -1852,6 +2288,7 @@ function NS.Fn.UpdateModeButton()
     if ui.modeLetter ~= letter then
         ui.modeLetter = letter
         ui.modeBtn.icon:SetText(letter)
+        ui.modeBtn.icon:SetTextColor(1, 209 / 255, 0, 1)
     end
 end
 
@@ -1862,7 +2299,7 @@ function NS.Fn.SetTargetLabel(text)
     end
 end
 
-function NS.ApplySettings()
+function NS.ApplySettings(reanchor)
     if not ui.frame then
         return
     end
@@ -1876,6 +2313,9 @@ function NS.ApplySettings()
     NS.Fn.SanitizeDB()
     local f = ui.frame
     ui.applying = true
+    if reanchor == true and NS.Fn.RestorePosition then
+        NS.Fn.RestorePosition()
+    end
     if ui.appliedScale ~= DB.scale then
         local prevScale = ui.appliedScale
         f:SetScale(DB.scale)
@@ -1891,7 +2331,8 @@ function NS.ApplySettings()
         end
     end
     NS.SetWindowAlpha(f, DB.bgAlpha)
-    if abs((f:GetWidth() or 0) - DB.width) > 0.5 then
+    local curW = NS.Fn.SafeNum(f:GetWidth(), 0)
+    if abs(curW - DB.width) > 0.5 then
         f:SetWidth(DB.width)
     end
     NS.Fn.ApplyMinimized()
@@ -1921,6 +2362,7 @@ function NS.ApplySettings()
         + (DB.showParty ~= false and 32 or 0)
         + (DB.showRaid ~= false and 64 or 0)
         + (DB.showTPS ~= false and 128 or 0)
+        + (DB.hideWhileResting and 1024 or 0)
         + sortBits
     if ui.settingsSig ~= sig then
         ui.settingsSig = sig
@@ -2237,7 +2679,8 @@ function NS.Fn.DoUpdate()
         NS.Fn.SetTargetLabel(lastMobName)
     else
         local groupOk = NS.Fn.IsRosterAllowed()
-        local canShow = not DB.hidden and groupOk and (not DB.hideOutOfCombat or inCombat)
+        local restHide = DB.hideWhileResting and not inCombat and NS.Fn.PlayerIsResting()
+        local canShow = not DB.hidden and groupOk and (not DB.hideOutOfCombat or inCombat) and not restHide
         local warnActive = DB.warnEnabled and inCombat and groupOk
         if not canShow and not warnActive then
             if lastMobGUID or #data > 0 or playerEntry or petEntry then
@@ -2300,6 +2743,7 @@ function NS.Fn.DoUpdate()
             end
             lastMobGUID = nil
             lastMobName = nil
+            warned = false
             NS.Fn.SetTargetLabel("")
         end
     end
@@ -2373,6 +2817,13 @@ local MENU_ITEMS = {
         end,
     },
     { divider = true },
+    {
+        text = "Hide While Resting",
+        func = function()
+            DB.hideWhileResting = not DB.hideWhileResting
+            NS.ApplySettings()
+        end,
+    },
     { func = NS.ToggleTestMode },
     { func = NS.ToggleLock },
     {
@@ -2394,8 +2845,9 @@ local MENU_ITEMS = {
 function NS.Fn.BuildMenuItems()
     MENU_ITEMS[1].checked = DB.mode == "target"
     MENU_ITEMS[2].checked = DB.mode == "focus"
-    MENU_ITEMS[4].text = testMode and "Stop Test Mode" or "Test Mode"
-    MENU_ITEMS[5].text = DB.locked and "Unlock Window" or "Lock Window"
+    MENU_ITEMS[4].checked = DB.hideWhileResting and true or false
+    MENU_ITEMS[5].text = testMode and "Stop Test Mode" or "Test Mode"
+    MENU_ITEMS[6].text = DB.locked and "Unlock Window" or "Lock Window"
     return MENU_ITEMS
 end
 
@@ -2541,30 +2993,50 @@ end
 ----------------------------------------------------------------------
 
 function NS.Fn.CreateHeaderButton(parent, kind)
-    local b = CreateFrame("Button", nil, parent, TEMPLATE)
-    b:SetSize(C.BUTTON_SIZE, C.BUTTON_SIZE)
+    -- Plain Button (no BackdropTemplate) — dimensions stay under our control on 16001.
+    local b = CreateFrame("Button", nil, parent)
+    local sz = (NS.Data.DM_CHROME and NS.Data.DM_CHROME.BUTTON_SIZE) or C.BUTTON_SIZE
+    b:SetSize(sz, sz)
     NS.StyleHeaderButton(b, kind)
 
     b:SetScript("OnMouseDown", function(self)
-        if self.lockIcon or not self.icon then
+        if self._ShowAtlas and self._atlasPressed then
+            self._ShowAtlas(self._atlasPressed)
+        end
+        if self.lockIcon or not self.icon or not self.icon.ClearAllPoints then
             return
         end
         self.icon:ClearAllPoints()
         self.icon:SetPoint("CENTER", self, "CENTER", 1 + (self.iconX or 0), -1 + (self.iconY or 0))
     end)
     b:SetScript("OnMouseUp", function(self)
-        if self.lockIcon or not self.icon then
+        if self._ShowAtlas then
+            if self:IsMouseOver() and self._atlasHover then
+                self._ShowAtlas(self._atlasHover)
+            elseif self._atlasNormal then
+                self._ShowAtlas(self._atlasNormal)
+            end
+        end
+        if self.lockIcon or not self.icon or not self.icon.ClearAllPoints then
             return
         end
         self.icon:ClearAllPoints()
         self.icon:SetPoint("CENTER", self, "CENTER", self.iconX or 0, self.iconY or 0)
     end)
     b:SetScript("OnEnter", function(self)
+        if self._ShowAtlas and self._atlasHover then
+            self._ShowAtlas(self._atlasHover)
+        end
         if self.tipTitle then
             NS.Fn.ShowTooltip(self, self.tipTitle, self.tipText)
         end
     end)
-    b:SetScript("OnLeave", NS.Fn.HideTooltip)
+    b:SetScript("OnLeave", function(self)
+        if self._ShowAtlas and self._atlasNormal then
+            self._ShowAtlas(self._atlasNormal)
+        end
+        NS.Fn.HideTooltip()
+    end)
     return b
 end
 
@@ -2597,8 +3069,8 @@ function NS.Fn.Grip_OnMouseUp()
     end
     ui.sizing = false
     ui.frame:StopMovingOrSizing()
-    local w = NS.Fn.ClampDB(floor((ui.frame:GetWidth() or DB.width) + 0.5), C.MIN_WIDTH, C.MAX_WIDTH, DB.width)
-    local h = NS.Fn.ClampDB(floor((ui.frame:GetHeight() or DB.height) + 0.5), C.MIN_HEIGHT, C.MAX_HEIGHT, DB.height)
+    local w = NS.Fn.ClampDB(floor((NS.Fn.SafeNum(ui.frame:GetWidth(), DB.width)) + 0.5), C.MIN_WIDTH, C.MAX_WIDTH, DB.width)
+    local h = NS.Fn.ClampDB(floor((NS.Fn.SafeNum(ui.frame:GetHeight(), DB.height)) + 0.5), C.MIN_HEIGHT, C.MAX_HEIGHT, DB.height)
     DB.width = w
     DB.height = h
     ui.frame:SetSize(w, h)
@@ -2610,12 +3082,54 @@ function NS.Fn.Grip_OnMouseUp()
     end
 end
 
+-- Clone Blizzard DamageMeter header/fonts/button atlases onto our window.
+-- Until the live window is ready, NS.Data.DM_CHROME atlas fallbacks stay visible.
+function NS.Fn.SyncBlizzardChrome()
+    if ui.dmSynced or not ui.frame or not NS.SyncDamageMeterChrome then
+        return ui.dmSynced and true or false
+    end
+    local prevH = C.TITLE_HEIGHT
+    local ok, cloned = pcall(NS.SyncDamageMeterChrome, ui, C)
+    if ok and ui.title then
+        ui.title:SetTextColor(1, 209 / 255, 0)
+    end
+    if ok and not cloned and C.TITLE_HEIGHT ~= prevH then
+        -- Header height matched even though the texture isn't ready yet.
+        if DB and DB.minimized then
+            NS.Fn.ApplyMinimized()
+        else
+            ui.layoutH = nil
+            NS.Fn.LayoutRows()
+        end
+        NS.Fn.Render()
+    end
+    if ok and cloned then
+        ui.dmSynced = true
+        if DB and DB.minimized then
+            NS.Fn.ApplyMinimized()
+        else
+            ui.layoutH = nil
+            NS.Fn.LayoutRows()
+        end
+        NS.Fn.Render()
+        return true
+    end
+    return false
+end
+
 function NS.Fn.CreateWindow()
-    local f = CreateFrame("Frame", "XiusThreatMeterFrame", UIParent, TEMPLATE)
+    -- Plain Frame (no BackdropTemplate) — size is SavedVariables-driven, never a secret unit size.
+    local f = CreateFrame("Frame", "XiusThreatMeterFrame", UIParent)
     f:SetFrameStrata("MEDIUM")
     f:SetMovable(true)
     f:SetResizable(true)
     f:SetClampedToScreen(true)
+    if f.SetDontSavePosition then
+        pcall(f.SetDontSavePosition, f, true)
+    end
+    if f.SetUserPlaced then
+        pcall(f.SetUserPlaced, f, false)
+    end
     if f.SetResizeBounds then
         f:SetResizeBounds(C.MIN_WIDTH, C.MIN_HEIGHT, C.MAX_WIDTH, C.MAX_HEIGHT)
     else
@@ -2631,7 +3145,7 @@ function NS.Fn.CreateWindow()
     f:SetSize(DB.width, DB.height)
     ui.frame = f
 
-    -- Rounded gold header sits on the top edge. The body below it stays black.
+    -- Translucent DamageMeter header sits flush (0px inset). Body below uses texture fill + hairline.
     local titleBar = NS.CreateTitleBar(f, C.TITLE_HEIGHT)
     titleBar:EnableMouse(true)
     titleBar:RegisterForDrag("LeftButton")
@@ -2644,48 +3158,28 @@ function NS.Fn.CreateWindow()
     end)
     ui.titleBar = titleBar
 
-    -- Collapse arrow sits on the title baseline, same gold as "Threat".
-    local menuBtn = NS.Fn.CreateHeaderButton(titleBar, "dark")
-    menuBtn:SetPoint("LEFT", titleBar, "LEFT", C.SIDE_PAD, 0)
-    menuBtn.icon = menuBtn:CreateTexture(nil, "ARTWORK")
-    menuBtn.icon:SetSize(16, 16)
-    menuBtn.icon:SetPoint("CENTER", menuBtn, "CENTER", 0, 0)
-    menuBtn.icon:SetTexture("Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up")
-    menuBtn.icon:SetVertexColor(1, 0.86, 0.18, 1)
-    menuBtn.tipTitle = "Threat Meter"
-    menuBtn.tipText = "Choose what to track and open window options."
-    menuBtn:SetScript("OnClick", NS.Fn.ShowMenu)
-    menuBtn:SetScript("OnEnter", function(self)
-        NS.Fn.ShowTooltip(self, self.tipTitle, self.tipText)
-    end)
-    menuBtn:SetScript("OnLeave", NS.Fn.HideTooltip)
-    ui.menuBtn = menuBtn
-
-    -- Minimize button (far right): crimson button with a gold underscore at the bottom.
+    -- All four header buttons are uniform 16x16 (Damage Done pixel match), 3px gaps.
     local minimizeBtn = NS.Fn.CreateHeaderButton(titleBar, "red")
     minimizeBtn:SetPoint("RIGHT", titleBar, "RIGHT", -C.SIDE_PAD, 0)
     minimizeBtn.lockIcon = true
-    minimizeBtn.topLight = minimizeBtn:CreateTexture(nil, "ARTWORK", nil, 0)
-    minimizeBtn.topLight:SetPoint("TOPLEFT", minimizeBtn, "TOPLEFT", 3, -3)
-    minimizeBtn.topLight:SetPoint("TOPRIGHT", minimizeBtn, "TOPRIGHT", -3, -3)
-    minimizeBtn.topLight:SetHeight(7)
-    NS.SetGradient(minimizeBtn.topLight, "VERTICAL", { 0.95, 0.20, 0.15 }, 0, { 0.95, 0.20, 0.15 }, 0.6)
-    minimizeBtn.icon = NS.SolidTexture(minimizeBtn, "ARTWORK", 1, { 1, 0.86, 0.15, 1 })
-    minimizeBtn.icon:SetSize(10, 3)
-    minimizeBtn.icon:SetPoint("BOTTOM", minimizeBtn, "BOTTOM", 0, 4)
-    minimizeBtn.plus = NS.SolidTexture(minimizeBtn, "ARTWORK", 2, { 1, 0.86, 0.15, 1 })
-    minimizeBtn.plus:SetSize(3, 10)
-    minimizeBtn.plus:SetPoint("CENTER", minimizeBtn, "CENTER", 0, 0)
-    minimizeBtn.plus:Hide()
     minimizeBtn.tipTitle = "Minimize"
     minimizeBtn.tipText = "Collapse or expand the window."
     minimizeBtn:SetScript("OnClick", NS.ToggleMinimized)
     ui.minimizeBtn = minimizeBtn
 
-    -- Settings button
-    local gearBtn = NS.Fn.CreateHeaderButton(titleBar, "bronze")
+    -- [v]: WowStyle1 arrow atlas (~10x10 glyph inside 16x16)
+    local menuBtn = NS.Fn.CreateHeaderButton(titleBar, "arrow")
+    menuBtn:SetPoint("LEFT", titleBar, "LEFT", C.SIDE_PAD, 0)
+    menuBtn.lockIcon = true
+    menuBtn.tipTitle = "Threat Meter"
+    menuBtn.tipText = "Choose what to track and open window options."
+    menuBtn:SetScript("OnClick", NS.Fn.ShowMenu)
+    ui.menuBtn = menuBtn
+
+    -- Settings: Blizzard settings-dropdown atlas (full chrome + gold gear ~13x13)
+    local gearBtn = NS.Fn.CreateHeaderButton(titleBar, "settings")
     gearBtn:SetPoint("RIGHT", minimizeBtn, "LEFT", -C.BUTTON_GAP, 0)
-    gearBtn.icon = NS.CreateGearGlyph(gearBtn)
+    gearBtn.lockIcon = true
     gearBtn.tipTitle = "Settings"
     gearBtn.tipText = "Open the threat meter settings."
     gearBtn:SetScript("OnClick", function()
@@ -2695,14 +3189,24 @@ function NS.Fn.CreateWindow()
     end)
     ui.gearBtn = gearBtn
 
-    -- Target / focus mode button
-    local modeBtn = NS.Fn.CreateHeaderButton(titleBar, "bronze")
+    -- [T]/[F]: 12pt gold #FFD100, true CENTER like Damage Done's [C]
+    local modeBtn = NS.Fn.CreateHeaderButton(titleBar, "square")
     modeBtn:SetPoint("RIGHT", gearBtn, "LEFT", -C.BUTTON_GAP, 0)
     modeBtn.icon = modeBtn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    modeBtn.icon:SetTextColor(COLOR.gold[1], COLOR.gold[2], COLOR.gold[3])
-    modeBtn.icon:SetShadowColor(0, 0, 0, 0.9)
-    modeBtn.icon:SetShadowOffset(1, -1)
-    modeBtn.icon:SetPoint("CENTER", 0, 0)
+    local modeFont = (NS.Data.DM_CHROME and NS.Data.DM_CHROME.MODE_FONT) or 12
+    NS.SetFont(modeBtn.icon, modeFont, "")
+    modeBtn.icon:SetTextColor(1, 209 / 255, 0, 1)
+    modeBtn.icon:SetJustifyH("CENTER")
+    if modeBtn.icon.SetJustifyV then
+        modeBtn.icon:SetJustifyV("MIDDLE")
+    end
+    if modeBtn.icon.SetShadowColor then
+        modeBtn.icon:SetShadowColor(0, 0, 0, 1)
+        modeBtn.icon:SetShadowOffset(1, -1)
+    end
+    modeBtn.icon:ClearAllPoints()
+    modeBtn.icon:SetPoint("CENTER", modeBtn, "CENTER", 0, 0)
+    modeBtn.iconX, modeBtn.iconY = 0, 0
     modeBtn.tipTitle = "Target / Focus"
     modeBtn.tipText = "T = threat on your target.\nF = threat on your focus.\nClick to switch."
     modeBtn:SetScript("OnClick", function()
@@ -2710,19 +3214,17 @@ function NS.Fn.CreateWindow()
     end)
     ui.modeBtn = modeBtn
 
-    -- Title + target name
-    local title = titleBar:CreateFontString(nil, "OVERLAY")
-    title:SetFont(NS.FONT, 13, "")
-    title:SetTextColor(1, 0.86, 0.18)
-    title:SetShadowColor(0, 0, 0, 1)
-    title:SetShadowOffset(1, -1)
-    title:SetPoint("LEFT", menuBtn, "RIGHT", 4, 0)
+    -- Gold GameFontNormal title, vertically centered next to [v]
+    local title = titleBar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    NS.SetFont(title, 13, "")
+    title:SetTextColor(1, 209 / 255, 0)
+    title:SetPoint("LEFT", menuBtn, "RIGHT", 8, 0)
     title:SetText("Threat")
     ui.title = title
 
     local targetText = titleBar:CreateFontString(nil, "OVERLAY")
-    NS.SetFont(targetText, 10)
-    targetText:SetTextColor(0.85, 0.85, 0.85)
+    NS.SetFont(targetText, 10, "OUTLINE")
+    targetText:SetTextColor(0.88, 0.89, 0.92)
     targetText:SetJustifyH("LEFT")
     targetText:SetWordWrap(false)
     targetText:SetPoint("LEFT", title, "RIGHT", 4, -1)
@@ -2731,7 +3233,7 @@ function NS.Fn.CreateWindow()
 
     -- Bar area
     local body = CreateFrame("Frame", nil, f)
-    body:SetPoint("TOPLEFT", f, "TOPLEFT", C.HUD_INSET, -C.TITLE_HEIGHT)
+    body:SetPoint("TOPLEFT", f, "TOPLEFT", C.HUD_INSET, -(C.TITLE_HEIGHT + C.HUD_INSET))
     body:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -C.HUD_INSET, C.HUD_INSET)
     if body.SetClipsChildren then
         body:SetClipsChildren(true)
@@ -2781,10 +3283,21 @@ function NS.Fn.CreateWindow()
     end
     NS.Fn.RestorePosition()
     NS.ApplySettings()
+    -- Clone DamageMeter chrome now, and retry while Blizzard's window finishes loading.
+    NS.Fn.SyncBlizzardChrome()
+    if not ui.dmSynced and C_Timer and C_Timer.After then
+        C_Timer.After(1, NS.Fn.SyncBlizzardChrome)
+        C_Timer.After(3, NS.Fn.SyncBlizzardChrome)
+        C_Timer.After(8, NS.Fn.SyncBlizzardChrome)
+    end
     local core = _G.XiusCore
     if core and core.RegisterMover then
         core:RegisterMover("threat", f, "Threat Meter", function(unlocked)
             NS.SetLocked(not unlocked)
+        end, function()
+            NS.ResetPosition()
+        end, function()
+            NS.Fn.SavePosition()
         end)
     end
 end
@@ -2871,6 +3384,7 @@ local EVENTS = {
     "UNIT_NAME_UPDATE",
     "PLAYER_REGEN_DISABLED",
     "PLAYER_REGEN_ENABLED",
+    "PLAYER_UPDATE_RESTING",
 }
 
 driver:RegisterEvent("ADDON_LOADED")
@@ -2912,6 +3426,10 @@ driver:SetScript("OnEvent", function(self, event, arg1)
 
     if not ui.frame then
         return
+    end
+
+    if event == "PLAYER_ENTERING_WORLD" and not ui.dmSynced then
+        NS.Fn.SyncBlizzardChrome()
     end
 
     if event == "PLAYER_REGEN_DISABLED" then
@@ -3123,6 +3641,10 @@ SlashCmdList.XIUSTHREATMETER = function(msg)
         end
     elseif msg == "reset" then
         NS.ResetPosition()
+    elseif msg == "resting" then
+        DB.hideWhileResting = not DB.hideWhileResting
+        NS.ApplySettings()
+        NS.Print("Hide while resting " .. (DB.hideWhileResting and "enabled." or "disabled."))
     elseif msg == "target" or msg == "focus" then
         NS.SetMode(msg)
         NS.Print("Now tracking threat on your " .. msg .. ".")
@@ -3130,9 +3652,9 @@ SlashCmdList.XIUSTHREATMETER = function(msg)
         NS.Fn.RefreshRoster()
         local mob = NS.Fn.GetMobUnit()
         local mobName = "nobody"
-        if mob then
-            local name = UnitName(mob)
-            if NS.Fn.IsSecret(name) or not name or name == "" then
+        if mob and UnitName then
+            local okName, name = pcall(UnitName, mob)
+            if not okName or NS.Fn.IsSecret(name) or type(name) ~= "string" or name == "" then
                 mobName = "an enemy"
             else
                 mobName = name
@@ -3156,6 +3678,8 @@ SlashCmdList.XIUSTHREATMETER = function(msg)
                 end
             elseif DB.hideOutOfCombat and not NS.Fn.PlayerInCombat() then
                 why = "Hide when out of combat is on."
+            elseif DB.hideWhileResting and not NS.Fn.PlayerInCombat() and NS.Fn.PlayerIsResting() then
+                why = "Hide while resting is on, and you are resting."
             elseif DB.onlyWithThreat and #data == 0 then
                 why = "Only show when there is threat is on, and nobody has threat yet."
             end

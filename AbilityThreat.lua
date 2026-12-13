@@ -423,7 +423,17 @@ local KNOWN_ABILITIES = {
 ----------------------------------------------------------------------
 
 local function GetTalentRankByName(targetName)
-    -- Forever uses the classic talent-tab layout under the modern API.
+    if XiusCore and XiusCore.UseService then
+        local sc = AState.spellCache
+        if sc == nil then
+            sc = XiusCore:UseService("SpellCache") or false
+            AState.spellCache = sc
+        end
+        if sc and sc.GetTalentRank then
+            return sc:GetTalentRank(targetName)
+        end
+    end
+    -- Fallback if XiusCore SpellCache is unavailable
     if not GetNumTalentTabs or not GetTalentInfo then
         return 0
     end
@@ -435,15 +445,12 @@ local function GetTalentRankByName(targetName)
         local okNum, numTalents = pcall(GetNumTalents, t)
         if okNum and not IsSecret(numTalents) and type(numTalents) == "number" then
             for i = 1, numTalents do
-                -- Prefer named returns; some clients put rank at arg 5, others at arg 8.
-                local okInfo, name, iconTexture, tier, column, rank, maxRank = pcall(GetTalentInfo, t, i)
+                local okInfo, name, _, _, _, rank = pcall(GetTalentInfo, t, i)
                 if okInfo and not IsSecret(name) and type(name) == "string" and name == targetName then
-                    local r = rank
-                    -- Missing/secret ranks default to 0 (untalented), never the talent cap.
-                    if IsSecret(r) or type(r) ~= "number" then
+                    if IsSecret(rank) or type(rank) ~= "number" then
                         return 0
                     end
-                    return r
+                    return rank
                 end
             end
         end
@@ -452,6 +459,16 @@ local function GetTalentRankByName(targetName)
 end
 
 local function HasPlayerAura(spellID, fallbackName)
+    if XiusCore and XiusCore.UseService then
+        local ac = AState.auraCache
+        if ac == nil then
+            ac = XiusCore:UseService("AuraCache") or false
+            AState.auraCache = ac
+        end
+        if ac and ac.HasPlayerAura then
+            return ac:HasPlayerAura(spellID, fallbackName)
+        end
+    end
     if C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID and spellID then
         local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, spellID)
         if ok and not IsSecret(aura) and aura then
@@ -942,7 +959,25 @@ function NS.RecalculateAbilityThreat()
     end
 
     local scanned = false
-    if C_SpellBook and C_SpellBook.GetNumSpellBookSkillLines and C_SpellBook.GetSpellBookSkillLineInfo and C_SpellBook.GetSpellBookItemInfo then
+    if XiusCore and XiusCore.UseService then
+        local sc = AState.spellCache
+        if sc == nil then
+            sc = XiusCore:UseService("SpellCache") or false
+            AState.spellCache = sc
+        end
+        local snap = sc and sc.Get and sc:Get()
+        if snap and type(snap.spells) == "table" and snap.count and snap.count > 0 then
+            scanned = true
+            local list = snap.spells
+            for idx = 1, #list do
+                local row = list[idx]
+                if row and row.spellID then
+                    AddSpellCandidate(row.spellID, row.subName)
+                end
+            end
+        end
+    end
+    if not scanned and C_SpellBook and C_SpellBook.GetNumSpellBookSkillLines and C_SpellBook.GetSpellBookSkillLineInfo and C_SpellBook.GetSpellBookItemInfo then
         local bank = (Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player) or 0
         local spellType = (Enum and Enum.SpellBookItemType and Enum.SpellBookItemType.Spell) or 1
         local okN, rawLines = pcall(C_SpellBook.GetNumSpellBookSkillLines)
@@ -1088,11 +1123,24 @@ local function BuildDisplayList()
     return displayList
 end
 
+local function SafeNum(v, fallback)
+    if NS.Fn and NS.Fn.SafeNum then
+        return NS.Fn.SafeNum(v, fallback)
+    end
+    if issecretvalue and issecretvalue(v) then
+        return fallback
+    end
+    if type(v) ~= "number" then
+        return fallback
+    end
+    return v
+end
+
 local function ComputeColumnLayout()
     local f = ui.frame
-    local headerW = (ui.headerBar and ui.headerBar:GetWidth()) or 0
+    local headerW = SafeNum(ui.headerBar and ui.headerBar:GetWidth(), 0)
     if headerW < 200 then
-        local fw = (f and f:GetWidth()) or DEFAULT_W
+        local fw = SafeNum(f and f:GetWidth(), DEFAULT_W)
         headerW = fw - 44
     end
     local rankW = (headerW < 450) and 54 or 62
@@ -1127,7 +1175,7 @@ local function ApplyColumnLayout()
         end
     end
     if ui.scroll and ui.scrollChild then
-        local sw = ui.scroll:GetWidth() or 0
+        local sw = SafeNum(ui.scroll:GetWidth(), 0)
         if sw > 100 then
             ui.scrollChild:SetWidth(sw)
         end
@@ -1156,9 +1204,12 @@ local function SaveAbilityWindowPos()
         return
     end
     local point, _, relativePoint, x, y = f:GetPoint(1)
-    NS.db.abilityWindowPoint = { point or "CENTER", relativePoint or "CENTER", floor((x or 0) + 0.5), floor((y or 0) + 0.5) }
-    NS.db.abilityWindowWidth = floor((f:GetWidth() or DEFAULT_W) + 0.5)
-    NS.db.abilityWindowHeight = floor((f:GetHeight() or DEFAULT_H) + 0.5)
+    if issecretvalue and (issecretvalue(point) or issecretvalue(relativePoint)) then
+        point, relativePoint = "CENTER", "CENTER"
+    end
+    NS.db.abilityWindowPoint = { point or "CENTER", relativePoint or "CENTER", floor(SafeNum(x, 0) + 0.5), floor(SafeNum(y, 0) + 0.5) }
+    NS.db.abilityWindowWidth = floor(SafeNum(f:GetWidth(), DEFAULT_W) + 0.5)
+    NS.db.abilityWindowHeight = floor(SafeNum(f:GetHeight(), DEFAULT_H) + 0.5)
 end
 
 local function RestoreAbilityWindowPos()
@@ -1187,13 +1238,16 @@ local function PaintBox(frame, bg, border)
         end
     end
     if frame.SetBackdrop then
-        frame:SetBackdrop({
-            bgFile = NS.WHITE,
-            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-            tile = false,
-            edgeSize = 14,
-            insets = { left = 4, right = 4, top = 4, bottom = 4 },
-        })
+        if not ui.boxBackdrop then
+            ui.boxBackdrop = {
+                bgFile = NS.WHITE,
+                edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+                tile = false,
+                edgeSize = 14,
+                insets = { left = 4, right = 4, top = 4, bottom = 4 },
+            }
+        end
+        frame:SetBackdrop(ui.boxBackdrop)
         frame:SetBackdropColor(bg[1], bg[2], bg[3], bg[4] or 0.96)
         frame:SetBackdropBorderColor(border[1], border[2], border[3], border[4] or 1)
     end
@@ -1342,7 +1396,7 @@ function NS.RefreshAbilityThreatWindow()
     for i = #shownList + 1, #ui.rows do
         ui.rows[i]:Hide()
     end
-    local scrollH = (ui.scroll and ui.scroll:GetHeight()) or 180
+    local scrollH = SafeNum(ui.scroll and ui.scroll:GetHeight(), 180)
     child:SetHeight(max(scrollH, #shownList * ROW_HEIGHT + 4))
 end
 
@@ -1378,8 +1432,8 @@ local function CreateAbilityWindow()
         if ui.frame then
             ApplyColumnLayout()
             if ui.scroll and ui.scrollChild then
-                local childH = ui.scrollChild:GetHeight() or 0
-                local scrollH = ui.scroll:GetHeight() or 180
+                local childH = SafeNum(ui.scrollChild:GetHeight(), 0)
+                local scrollH = SafeNum(ui.scroll:GetHeight(), 180)
                 if childH < scrollH then
                     ui.scrollChild:SetHeight(scrollH)
                 end
@@ -1757,7 +1811,6 @@ end
 watcher = CreateFrame("Frame")
 local LOCAL_EVENTS = {
     "PLAYER_ENTERING_WORLD",
-    "SPELLS_CHANGED",
 }
 
 local function QuickAuraSignature()
@@ -1891,14 +1944,44 @@ function NS.InitAbilityThreat()
     if XiusCore.RegisterCallback then
         local gearEvent = (XiusCore.Callback and XiusCore.Callback.Gear) or "XIUS_GEAR_UPDATED"
         local specEvent = (XiusCore.Callback and XiusCore.Callback.Spec) or "XIUS_SPEC_UPDATED"
+        local spellEvent = (XiusCore.Callback and XiusCore.Callback.Spells) or "XIUS_SPELLS_UPDATED"
+        local auraEvent = (XiusCore.Callback and XiusCore.Callback.PlayerAura) or "XIUS_PLAYER_AURA_UPDATED"
         XiusCore:RegisterCallback(gearEvent, AState, OnServiceDirty)
         XiusCore:RegisterCallback(specEvent, AState, OnServiceDirty)
+        if XiusCore.UseService then
+            AState.spellCache = XiusCore:UseService("SpellCache") or false
+            AState.auraCache = XiusCore:UseService("AuraCache") or false
+        end
+        if AState.spellCache then
+            XiusCore:RegisterCallback(spellEvent, AState, OnServiceDirty)
+        else
+            pcall(watcher.RegisterEvent, watcher, "SPELLS_CHANGED")
+        end
+        if AState.auraCache then
+            XiusCore:RegisterCallback(auraEvent, AState, function()
+                if InCombat() then
+                    MarkNeedsRecalc()
+                    return
+                end
+                if not IsEstimatorEnabled() then
+                    return
+                end
+                local sig = QuickAuraSignature()
+                if sig == lastAuraSig then
+                    return
+                end
+                lastAuraSig = sig
+                RequestRecalc(0.15)
+            end)
+        end
     end
     for i = 1, #LOCAL_EVENTS do
         pcall(watcher.RegisterEvent, watcher, LOCAL_EVENTS[i])
     end
     if watcher.RegisterUnitEvent then
-        pcall(watcher.RegisterUnitEvent, watcher, "UNIT_AURA", "player")
+        if not AState.auraCache then
+            pcall(watcher.RegisterUnitEvent, watcher, "UNIT_AURA", "player")
+        end
         -- Prefer unit-scoped cast success; never use COMBAT_LOG_EVENT_UNFILTERED.
         pcall(watcher.RegisterUnitEvent, watcher, "UNIT_SPELLCAST_SUCCEEDED", "player")
     else
