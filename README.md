@@ -1,71 +1,48 @@
-# Xius Threat Meter (`XiusThreatMeter`)
+# Xius Threat Meter
 
-**Xius Threat Meter** is a lightweight, real-time group threat meter and out-of-combat **Ability Threat Estimator** for the **Xius Core** suite featuring class-colored threat bars, pull-aggro warning thresholds, tank threat lead tracking, and automatic visibility modes.
+> Live group threat bars plus an out-of-combat Ability Threat Estimator.
 
----
+## Overview
 
-## ✨ Key Features
+**Xius Threat Meter** shows real-time party and raid threat with class-colored bars, pull-threshold warnings, and a compact lockable window. Out of combat, the Ability Threat Estimator previews how much threat your abilities generate so openers are easier to plan.
 
-- **Real-Time Group Threat Tracking:** Displays live threat rankings, exact threat values, threat per second (TPS), and percentage-to-pull thresholds across party and raid encounters.
-- **Out-of-Combat Ability Threat Estimator:** Calculates and previews projected threat generation for your class abilities and rotations outside of combat so tanks and DPS can plan openers cleanly.
-- **Pull-Aggro Thresholds & Alerts:** Highlights melee (`110%`) and ranged (`130%`) aggro pull thresholds with clear visual warning indicators and customizable audio/visual high-threat alerts.
-- **Class-Colored Bars & Compact Layout:** Clean, low-overhead dark-mode status bars with class-colored fills, player highlight row, and lockable/resizable positioning.
-- **Smart Auto-Visibility Rules:** Automatically shows in combat or while grouped in dungeons and raids, and hides cleanly when solo out of combat.
-- **Integrated Xius Core Workspace:** Opens directly inside **Xius Core** (`/xthreat` or `/xius`) with bar styling, scale/row limits, alert thresholds, and a live test mode.
+Settings live inside **Xius Core**. Open them with `/xthreat` or from the `/xius` workspace.
 
----
+## Features
 
-## 💬 Slash Commands
+- **Live group threat** — Rankings, threat values, threat per second (TPS), and percent-to-pull for party and raid
+- **Pull thresholds** — Clear melee and ranged aggro thresholds with optional high-threat alerts
+- **Ability Threat Estimator** — Out-of-combat breakdown of projected ability threat (`/xthreat abilities`)
+- **Class-colored bars** — Compact dark-mode bars with a highlight on your own row
+- **Smart visibility** — Auto-show in combat or while grouped; hide cleanly when solo out of combat
+- **Target or focus tracking** — Choose which enemy unit the meter follows
+- **Movable & lockable** — Drag, resize, lock, and reset the window position
+- **Xius Core integration** — Styling, scale, row limits, alerts, and test mode in the shared settings window
 
-Primary command: `/xthreat` *(aliases: *`/xtm`*, *`/xiusthreatmeter`*)*
+## Slash Commands
+
+Primary command: `/xthreat` (aliases: `/xtm`, `/threat`)
 
 | Command | Action |
 | :--- | :--- |
-| `/xthreat` | Open the **Threat Meter** settings page inside Xius Core |
-| `/xthreat test` | Toggle sample threat bars for positioning and sizing |
-| `/xthreat reset` | Reset meter position and restore default settings |
+| `/xthreat` | Open Threat Meter settings in Xius Core |
+| `/xthreat show` / `hide` / `toggle` | Show or hide the threat window |
+| `/xthreat test` | Toggle sample bars for positioning |
+| `/xthreat lock` | Lock or unlock the window |
+| `/xthreat target` / `focus` | Track target or focus |
+| `/xthreat reset` | Reset window position and size |
+| `/xthreat abilities` | Open the Ability Threat Estimator |
+| `/xthreat check` | Print why the window may be hidden |
+| `/xthreat help` | List commands |
 
----
+## Dependencies
 
-## ⚙️ Settings & Defaults
+Requires **[Xius Core](https://github.com/XiusTV/XiusCore)** (`/xius`).
 
-All settings are managed under **Xius Core -> Threat Meter**:
+## Compatibility
 
-| Setting | Default | Description |
-| :--- | :---: | :--- |
-| **Enable Xius Threat Meter** | **On** | Enables live threat tracking and the Threat Meter window |
-| **Auto-Show in Combat / Group** | **On** | Shows the meter automatically in combat or party/raid groups |
-| **Ability Threat Estimator** | **On** | Displays projected ability threat calculations out of combat |
-| **High-Threat Warning Alerts** | **On** | Triggers visual/audio warnings when approaching pull-aggro thresholds |
-| **Class-Colored Threat Bars** | **On** | Colors player bars by class with a distinct highlight on your own row |
-| **Lock Frame Position** | **Off** | Locks the Threat Meter frame against accidental dragging |
+Built for **WoW Forever**.
 
----
+## Author
 
-## 🧩 More From Xius
-
-- **[Xius Core](https://www.curseforge.com/wow/addons/xius-core)** — Central dark-mode settings hub, Quality of Life automation, Flight Map upgrade, and Account Gold tracker
-- **[Xius Debug](https://github.com/XiusTV/XiusDebug)** (`/xbug`) — Unified Lua error and taint capture viewer
-- **[Xius Gear Set](https://github.com/XiusTV/XiusGearSet)** (`/xgear`) — Equipment manager, slot flyouts, gear automation, and trinket queue
-- **[Xius Instances](https://github.com/XiusTV/XiusInstances)** (`/xinst`) — Interactive dungeon maps, boss pins, loot viewer, and recommended routes
-- **[Xius It's Dead](https://github.com/XiusTV/XiusItsDead)** (`/xdead`) — DoT kill prediction overlays on unit frames and nameplates
-- **[Xius Kill Streak](https://github.com/XiusTV/XiusKillStreak)** (`/xkill`) — Ten-tier escalating PvE/PvP kill streak announcer
-- **[Xius Layer Swap](https://github.com/XiusTV/XiusLayer)** (`/xlayer`) — Open-world layer detection, swap requests, and automated hosting
-- **[Xius Marks Bar](https://github.com/XiusTV/XiusMarksBar)** (`/xmark`) — Compact raid marking bar, radial mark wheels, and pull timers
-- **[Xius Max Graphics](https://github.com/XiusTV/XiusMaxGFX)** (`/xgfx`) — Tiered graphics presets, color tints, and gathering/quest sparkles
-- **[Xius Spell Upgrade](https://github.com/XiusTV/XiusSpellUpgrade)** (`/xspell`) — Action-bar spell upgrade scanner and one-click upgrade workspace
-- **[Xius XP/Rep Tracker](https://github.com/XiusTV/XiusXPRepTracker)** (`/xxp`) — Movable XP, reputation, battleground record, and session telemetry HUD card
-
----
-
-## 🔗 Community & Support
-
-- **Author:** Xius ([Twitch](https://www.twitch.tv/xiustv) | [GitHub](https://github.com/XiusTV))
-- **Community & PUG Hub (StaX):** [StaX Discord](https://discord.gg/staxforever)
-- **Source Code & Bug Reports:** [GitHub Issues](https://github.com/XiusTV/XiusThreatMeter/issues)
-
----
-
-## 🤖 Development & AI Disclosure
-
-Developed and maintained by **Xius** using AI-assisted development tools (Cursor / Grok Build and Google Antigravity) for Lua structuring and UI iteration, with all threat calculations, pull thresholds, and client behaviors verified by the author.
+**Xius** ([Twitch](https://www.twitch.tv/xiustv) | [GitHub](https://github.com/XiusTV))
