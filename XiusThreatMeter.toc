@@ -1,9 +1,9 @@
-## Interface: 16001
+## Interface: 120100, 16001
 ## Title: |cffFFD100Xius|r Threat Meter
 ## Notes: Group threat meter and ability threat estimator for World of Warcraft Forever. Type /xthreat
 ## IconTexture: Interface\Icons\Ability_Warrior_DefensiveStance
 ## Author: Xius
-## Version: 1.7.2
+## Version: 1.8.0
 ## SavedVariables: XiusThreatMeterDB
 ## LoadSavedVariablesFirst: 1
 ## Group: XiusCore

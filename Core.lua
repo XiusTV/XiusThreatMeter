@@ -69,7 +69,7 @@ NS.Data.MOB_TOKEN_GUID = {
     targettarget = "token:targettarget",
     focustarget = "token:focustarget",
 }
--- Combat redraws ~18 FPS. No COMBAT_LOG_EVENT_UNFILTERED (forbidden on 16001).
+-- Combat redraws ~18 FPS. No COMBAT_LOG_EVENT_UNFILTERED (forbidden on modern/Forever clients).
 NS.Data.C = {
     TITLE_HEIGHT = 22,
     HUD_INSET = 0,
@@ -434,7 +434,7 @@ function NS.Fn.GetClassRGB(class)
     if NS.Fn.IsSecret(class) or type(class) ~= "string" or class == "" then
         return 0.6, 0.6, 0.6
     end
-    -- Prefer 16001 C_ClassColor.GetClassColor with fallback to RAID_CLASS_COLORS
+    -- Prefer C_ClassColor.GetClassColor with fallback to RAID_CLASS_COLORS
     -- and static defaults so Druid ("DRUID") always resolves to #FF7C0A (1.0, 0.49, 0.04).
     if C_ClassColor and C_ClassColor.GetClassColor then
         local ok, color = pcall(C_ClassColor.GetClassColor, class)
@@ -1954,7 +1954,7 @@ function NS.Fn.Render()
                 row.bar.bg:SetVertexColor(r * C.BAR_BACK, g * C.BAR_BACK, b * C.BAR_BACK, 1)
             end
 
-            -- Non-tank pull-aggro glow warning (works for both plain and 16001 secret threat values)
+            -- Non-tank pull-aggro glow warning (works for both plain and secret threat values)
             if not actingTank and DB.warnEnabled and DB.warnVisual ~= false and not e.isTanking and (e.isPlayer or (DB.warnPets ~= false and e == petEntry)) then
                 if e.secret then
                     if e.status == 1 then
@@ -2993,7 +2993,7 @@ end
 ----------------------------------------------------------------------
 
 function NS.Fn.CreateHeaderButton(parent, kind)
-    -- Plain Button (no BackdropTemplate) — dimensions stay under our control on 16001.
+    -- Plain Button (no BackdropTemplate) — dimensions stay under our control.
     local b = CreateFrame("Button", nil, parent)
     local sz = (NS.Data.DM_CHROME and NS.Data.DM_CHROME.BUTTON_SIZE) or C.BUTTON_SIZE
     b:SetSize(sz, sz)
@@ -3387,6 +3387,46 @@ local EVENTS = {
     "PLAYER_UPDATE_RESTING",
 }
 
+function NS.OnCoreCombatEnter()
+    if not ui.frame then
+        return
+    end
+    inCombat = true
+    -- Ability Threat is out-of-combat only; close and clear so combat never
+    -- keeps the estimator window or its OnUpdate debounce alive.
+    if NS.OnEnterCombatAbilityThreat then
+        NS.OnEnterCombatAbilityThreat()
+    elseif NS.HideAbilityThreatWindow then
+        NS.HideAbilityThreatWindow()
+    end
+    if testMode then
+        NS.SetTestMode(false)
+    else
+        NS.Fn.RequestUpdate(true)
+    end
+    inCombat = true
+    NS.Fn.SyncDriver()
+end
+
+function NS.OnCoreCombatLeave()
+    if not ui.frame then
+        return
+    end
+    -- Clear before RequestUpdate so secret UnitAffectingCombat cannot stick combat on.
+    inCombat = false
+    NS.Fn.StopDriver()
+    NS.Fn.RequestUpdate(true)
+    NS.Fn.SyncDriver()
+end
+
+function NS.OnCoreRosterUpdated()
+    if not ui.frame then
+        return
+    end
+    NS.Fn.WipeIdentity()
+    NS.Fn.RequestUpdate(not inCombat)
+end
+
 driver:RegisterEvent("ADDON_LOADED")
 driver:RegisterEvent("PLAYER_LOGIN")
 driver:SetScript("OnEvent", function(self, event, arg1)
@@ -3414,8 +3454,16 @@ driver:SetScript("OnEvent", function(self, event, arg1)
         if NS.InitAbilityThreat then
             NS.InitAbilityThreat()
         end
+        local busBound = type(XiusCore.RegisterCallback) == "function"
+        if busBound then
+            XiusCore:RegisterCallback("XIUS_COMBAT_ENTER", NS, NS.OnCoreCombatEnter)
+            XiusCore:RegisterCallback("XIUS_COMBAT_LEAVE", NS, NS.OnCoreCombatLeave)
+            XiusCore:RegisterCallback("XIUS_ROSTER_UPDATED", NS, NS.OnCoreRosterUpdated)
+        end
         for _, e in ipairs(EVENTS) do
-            pcall(self.RegisterEvent, self, e)
+            if not busBound or (e ~= "GROUP_ROSTER_UPDATE" and e ~= "PLAYER_REGEN_DISABLED" and e ~= "PLAYER_REGEN_ENABLED") then
+                pcall(self.RegisterEvent, self, e)
+            end
         end
         if not (self.RegisterUnitEvent and pcall(self.RegisterUnitEvent, self, "UNIT_TARGET", "player", "target", "focus")) then
             pcall(self.RegisterEvent, self, "UNIT_TARGET")
@@ -3433,30 +3481,12 @@ driver:SetScript("OnEvent", function(self, event, arg1)
     end
 
     if event == "PLAYER_REGEN_DISABLED" then
-        inCombat = true
-        -- Ability Threat is out-of-combat only; close and clear so combat never
-        -- keeps the estimator window or its OnUpdate debounce alive.
-        if NS.OnEnterCombatAbilityThreat then
-            NS.OnEnterCombatAbilityThreat()
-        elseif NS.HideAbilityThreatWindow then
-            NS.HideAbilityThreatWindow()
-        end
-        if testMode then
-            NS.SetTestMode(false)
-        else
-            NS.Fn.RequestUpdate(true)
-        end
-        inCombat = true
-        NS.Fn.SyncDriver()
+        NS.OnCoreCombatEnter()
         return
     end
 
     if event == "PLAYER_REGEN_ENABLED" then
-        -- Clear before RequestUpdate so secret UnitAffectingCombat cannot stick combat on.
-        inCombat = false
-        NS.Fn.StopDriver()
-        NS.Fn.RequestUpdate(true)
-        NS.Fn.SyncDriver()
+        NS.OnCoreCombatLeave()
         return
     end
 

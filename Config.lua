@@ -31,7 +31,7 @@ if type(XiusCore) ~= "table" then
     return
 end
 
-NS.VERSION = "1.7"
+NS.VERSION = "1.8.0"
 NS.STYLE_VERSION = 15
 NS.FONT = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
 NS.WHITE = "Interface\\Buttons\\WHITE8X8"
@@ -302,7 +302,7 @@ function NS.ApplyBackdrop(frame, backdrop, bg, border)
     end
 end
 
--- Exact 16001 Blizzard DamageMeter atlas fallbacks (used before the live window is ready).
+-- Blizzard DamageMeter atlas fallbacks (used before the live window is ready).
 -- Button atlases are the FULL chrome (frame + glyph) from WowStyle1/2 / quest-tracker.
 -- Pixel fallbacks match DamageMeterSessionWindow1: 22px header, 16x16 buttons, 3px gaps.
 NS.Data.DM_CHROME = {
@@ -349,7 +349,7 @@ function NS.TrySetAtlas(tex, atlas, useSize)
 end
 
 function NS.ApplyHudChrome(frame)
-    -- Texture-only body fill + 1px dark outer hairline. No SetBackdrop (16001 secret-size safe).
+    -- Texture-only body fill + 1px dark outer hairline. No SetBackdrop (secret-size safe).
     if not frame then
         return
     end
@@ -487,7 +487,7 @@ end
 
 -- Translucent charcoal header (~0.42 alpha) with soft gold accents (~0.65).
 -- Applies Blizzard header atlas immediately so it never looks like an opaque brown box.
--- No BackdropTemplate (16001 secret-size safe).
+-- No BackdropTemplate (secret-size safe).
 function NS.CreateTitleBar(frame, height)
     local bar = CreateFrame("Frame", nil, frame)
     bar:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)

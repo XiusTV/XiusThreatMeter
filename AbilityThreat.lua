@@ -495,15 +495,15 @@ local function HasPlayerAura(spellID, fallbackName)
 end
 
 local function DetectModifiers()
-    local _, playerClass, className = UnitClass("player")
+    local localizedClass, playerClass = UnitClass("player")
     if IsSecret(playerClass) then
         playerClass = nil
     end
-    if IsSecret(className) or not className then
-        className = playerClass or "Player"
+    if IsSecret(localizedClass) or not localizedClass then
+        localizedClass = playerClass or "Player"
     end
     snapshot.class = playerClass or "WARRIOR"
-    snapshot.className = className
+    snapshot.className = localizedClass
 
     local formID = GetSafeFormID()
     local stanceName = "Normal"
@@ -605,7 +605,7 @@ local function GetSpellTooltipText(spellID)
     end
     if C_TooltipInfo and C_TooltipInfo.GetSpellByID then
         local ok, data = pcall(C_TooltipInfo.GetSpellByID, spellID)
-        if ok and type(data) == "table" and type(data.lines) == "table" then
+        if ok and not IsSecret(data) and type(data) == "table" and not IsSecret(data.lines) and type(data.lines) == "table" then
             for i = 1, #data.lines do
                 local line = data.lines[i]
                 if type(line) == "table" then
@@ -1204,7 +1204,8 @@ local function SaveAbilityWindowPos()
         return
     end
     local point, _, relativePoint, x, y = f:GetPoint(1)
-    if issecretvalue and (issecretvalue(point) or issecretvalue(relativePoint)) then
+    local isSecFn = (NS.Fn and NS.Fn.IsSecret) or issecretvalue
+    if isSecFn and (isSecFn(point) or isSecFn(relativePoint)) then
         point, relativePoint = "CENTER", "CENTER"
     end
     NS.db.abilityWindowPoint = { point or "CENTER", relativePoint or "CENTER", floor(SafeNum(x, 0) + 0.5), floor(SafeNum(y, 0) + 0.5) }
@@ -1745,12 +1746,26 @@ end
 -- Spell Tooltip Integration
 ----------------------------------------------------------------------
 
+local function AppendEstimatedThreatLine(tooltip, entry)
+    local multText = FormatMultiplier(entry.multiplier)
+    if entry.isTaunt then
+        tooltip:AddLine(format("Est. Threat: Taunt [%s]", multText), 1, 0.82, 0)
+    else
+        tooltip:AddLine(format(
+            "Est. Threat: %s (Crit: %s) [%s]",
+            FormatThreatNumber(entry.hitThreat),
+            FormatThreatNumber(entry.critThreat),
+            multText
+        ), 1, 0.82, 0)
+    end
+end
+
 local function OnSpellTooltip(tooltip, data)
     -- Re-entrancy guard: never nest tooltip work (prevents C stack overflow).
     if inTooltipCallback then
         return
     end
-    if not tooltip or not data or not data.id or IsSecret(data.id) then
+    if not tooltip or not data or IsSecret(data) or type(data) ~= "table" or not data.id or IsSecret(data.id) then
         return
     end
     -- Ignore hidden / shopping / comparison scan tooltips.
@@ -1771,19 +1786,7 @@ local function OnSpellTooltip(tooltip, data)
         return
     end
     inTooltipCallback = true
-    pcall(function()
-        local multText = FormatMultiplier(entry.multiplier)
-        if entry.isTaunt then
-            tooltip:AddLine(format("Est. Threat: Taunt [%s]", multText), 1, 0.82, 0)
-        else
-            tooltip:AddLine(format(
-                "Est. Threat: %s (Crit: %s) [%s]",
-                FormatThreatNumber(entry.hitThreat),
-                FormatThreatNumber(entry.critThreat),
-                multText
-            ), 1, 0.82, 0)
-        end
-    end)
+    pcall(AppendEstimatedThreatLine, tooltip, entry)
     inTooltipCallback = false
 end
 
@@ -1791,7 +1794,7 @@ local function HookTooltips()
     if tooltipHooked then
         return
     end
-    -- Forever 16001: route through XiusCore TooltipBus (never hook GameTooltip directly).
+    -- Route through XiusCore TooltipBus (never hook GameTooltip directly).
     if XiusCore.AddSpellTooltipHandler then
         local ok = XiusCore:AddSpellTooltipHandler("XiusThreatMeter", 50, OnSpellTooltip)
         if ok then
@@ -1805,7 +1808,7 @@ end
 ----------------------------------------------------------------------
 
 -- Never register COMBAT_LOG_EVENT_UNFILTERED here (ADDON_ACTION_FORBIDDEN on
--- Forever / Retail 16001). Ability Threat is out-of-combat only; live threat
+-- modern / Forever clients). Ability Threat is out-of-combat only; live threat
 -- uses UNIT_THREAT_* in Core.lua. Gear / talent / regen come from XiusCore
 -- InventoryCache, SpecTracker, and CombatGate. Local frame keeps aura + cast.
 watcher = CreateFrame("Frame")
