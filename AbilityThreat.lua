@@ -1858,7 +1858,7 @@ local function OnWatcherUpdate(self, elapsed)
     NS.RecalculateAbilityThreat()
 end
 
-function RequestRecalc(delay)
+RequestRecalc = function(delay)
     if InCombat() then
         MarkNeedsRecalc()
         return
@@ -1881,7 +1881,7 @@ local function RunDeferredAbilityRecalc()
     end
 end
 
-function MarkNeedsRecalc()
+MarkNeedsRecalc = function()
     if needsRecalc then
         return
     end

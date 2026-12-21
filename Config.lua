@@ -31,7 +31,7 @@ if type(XiusCore) ~= "table" then
     return
 end
 
-NS.VERSION = "1.8.0"
+NS.VERSION = "1.9.0"
 NS.STYLE_VERSION = 15
 NS.FONT = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
 NS.WHITE = "Interface\\Buttons\\WHITE8X8"

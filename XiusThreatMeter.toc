@@ -3,13 +3,12 @@
 ## Notes: Group threat meter and ability threat estimator for World of Warcraft Forever. Type /xthreat
 ## IconTexture: Interface\Icons\Ability_Warrior_DefensiveStance
 ## Author: Xius
-## Version: 1.8.0
+## Version: 1.9.0
 ## SavedVariables: XiusThreatMeterDB
 ## LoadSavedVariablesFirst: 1
 ## Group: XiusCore
 ## X-Part-Of: XiusCore
 ## Dependencies: XiusCore
-## AllowLoadGameType: forever, camelot
 
 Config.lua
 Core.lua

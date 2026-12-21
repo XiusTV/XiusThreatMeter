@@ -3628,9 +3628,8 @@ end)
 
 -- Public slash globals (intentional WoW API registration).
 SLASH_XIUSTHREATMETER1 = "/xthreat"
--- Legacy aliases stay bound silently so old macros keep working.
+-- Legacy alias stays bound silently so old macros keep working.
 SLASH_XIUSTHREATMETER2 = "/xtm"
-SLASH_XIUSTHREATMETER3 = "/threat"
 
 -- Expose key entry points on ns.Fn for other Xius modules.
 NS.Fn.Update = NS.Update

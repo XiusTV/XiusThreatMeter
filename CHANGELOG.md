@@ -2,6 +2,12 @@
 
 All notable changes to Xius Threat Meter are documented here.
 
+## [1.9.0]
+
+### Changed
+- Scoped `RequestRecalc` and `MarkNeedsRecalc` locally in `AbilityThreat.lua`.
+- Removed the legacy `/threat` slash alias to avoid conflicts.
+
 ## [1.7.1] - 2026-12-03
 
 ### Changed
