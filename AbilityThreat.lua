@@ -120,6 +120,7 @@ local function EnsureServices()
     end
 end
 
+---@secret-guard v is-secret
 local function IsSecret(v)
     EnsureSecrets()
     local secrets = AState.secrets
@@ -1977,6 +1978,8 @@ function NS.InitAbilityThreat()
                 RequestRecalc(0.15)
             end)
         end
+    else
+        pcall(watcher.RegisterEvent, watcher, "SPELLS_CHANGED")
     end
     for i = 1, #LOCAL_EVENTS do
         pcall(watcher.RegisterEvent, watcher, LOCAL_EVENTS[i])
@@ -1988,6 +1991,9 @@ function NS.InitAbilityThreat()
         -- Prefer unit-scoped cast success; never use COMBAT_LOG_EVENT_UNFILTERED.
         pcall(watcher.RegisterUnitEvent, watcher, "UNIT_SPELLCAST_SUCCEEDED", "player")
     else
+        if not AState.auraCache then
+            pcall(watcher.RegisterEvent, watcher, "UNIT_AURA")
+        end
         pcall(watcher.RegisterEvent, watcher, "UNIT_SPELLCAST_SUCCEEDED")
     end
     NS.Fn.OpenAbilityThreatWindow = NS.OpenAbilityThreatWindow

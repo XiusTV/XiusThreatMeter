@@ -157,6 +157,7 @@ local rosterMode = "solo"
 
 -- Secret numbers can be drawn by widgets. They cannot be compared, sorted, or concatenated.
 -- Prefer XiusCore SecretValue; fall back to a local pcall path if Core is mid-load.
+---@secret-guard v is-secret
 function NS.Fn.IsSecret(v)
     local secrets = NS.State.secrets
     if secrets == nil and XiusCore and XiusCore.UseService then
@@ -633,7 +634,7 @@ function NS.Fn.SameUnit(unit, other)
     end
     if UnitIsUnit then
         local ok, same = pcall(UnitIsUnit, unit, other)
-        if ok and not NS.Fn.IsSecret(same) then
+        if ok and canaccessvalue(same) then
             return same and true or false
         end
     end
@@ -720,7 +721,7 @@ function NS.Fn.GetIdentity(unit, isPet)
             transient.petSerial = petSerial
             return transient
         end
-        if not name or name == "" then
+        if not canaccessvalue(name) or not name or name == "" then
             transient.name = "Pet"
             transient.class = nil
             transient.isPlayer = false
@@ -754,7 +755,7 @@ function NS.Fn.GetIdentity(unit, isPet)
         if NS.Fn.IsSecret(name) or NS.Fn.IsSecret(class) then
             if NS.Fn.IsSecret(name) then
                 transient.name = name
-            elseif not name or name == "" then
+            elseif not canaccessvalue(name) or not name or name == "" then
                 transient.name = UNKNOWN or "Unknown"
             else
                 transient.name = name
@@ -772,8 +773,8 @@ function NS.Fn.GetIdentity(unit, isPet)
             transient.petSerial = nil
             return transient
         end
-        if not name or name == "" or not class then
-            transient.name = (name and name ~= "") and name or UNKNOWN or "Unknown"
+        if not canaccessvalue(name) or not name or name == "" or not class then
+            transient.name = (canaccessvalue(name) and name and name ~= "") and name or UNKNOWN or "Unknown"
             transient.class = class
             transient.isPlayer = isPlayer
             transient.playerChecked = playerChecked
@@ -984,26 +985,39 @@ function NS.Fn.AddUnit(unit, mob, isPet)
     local rawSecret = NS.Fn.IsSecret(rawPct)
     local valueSecret = NS.Fn.IsSecret(value)
     local valuesSecret = scaledSecret or rawSecret or valueSecret
-    local plainStatus = (not statusSecret and type(status) == "number") and status or nil
+    local plainStatus
+    if canaccessvalue(status) and type(status) == "number" then
+        plainStatus = status
+    end
     if not plainStatus and valuesSecret and UnitThreatSituation then
         local okS, fallbackStatus = pcall(UnitThreatSituation, unit, mob)
-        if okS and not NS.Fn.IsSecret(fallbackStatus) and type(fallbackStatus) == "number" then
+        if okS and canaccessvalue(fallbackStatus) and type(fallbackStatus) == "number" then
             plainStatus = fallbackStatus
         end
     end
-    local tanking = (not tankSecret and isTanking) or (plainStatus and plainStatus >= 2)
+    local tanking = false
+    if canaccessvalue(isTanking) and isTanking then
+        tanking = true
+    elseif canaccessvalue(plainStatus) and plainStatus >= 2 then
+        tanking = true
+    end
 
     if not valuesSecret then
-        if type(value) ~= "number" or value <= 0 then
-            if type(rawPct) == "number" and rawPct > 0 then
-                value = rawPct
-            elseif type(scaledPct) == "number" and scaledPct > 0 then
-                value = scaledPct
+        local vNum = NS.Fn.SafeNum(value)
+        local rNum = NS.Fn.SafeNum(rawPct)
+        local sNum = NS.Fn.SafeNum(scaledPct)
+        if not vNum or vNum <= 0 then
+            if rNum and rNum > 0 then
+                value = rNum
+            elseif sNum and sNum > 0 then
+                value = sNum
             elseif tanking then
-                value = (type(scaledPct) == "number" and scaledPct) or (type(rawPct) == "number" and rawPct) or 0
+                value = sNum or rNum or 0
             else
                 return
             end
+        else
+            value = vNum
         end
     end
 
@@ -1167,7 +1181,7 @@ local testPhase = 0
 function NS.Fn.BuildTestData()
     NS.Fn.ClearData()
     testPhase = testPhase + 0.35
-    if not testPlayerName or testPlayerName == "You" then
+    if not testPlayerName or (canaccessvalue(testPlayerName) and testPlayerName == "You") then
         local playerName
         if UnitName then
             local okName, nameResult = pcall(UnitName, "player")
@@ -1175,7 +1189,7 @@ function NS.Fn.BuildTestData()
                 playerName = nameResult
             end
         end
-        if NS.Fn.IsSecret(playerName) or not playerName or playerName == "" or playerName == UNKNOWN then
+        if not canaccessvalue(playerName) or not playerName or playerName == "" or playerName == UNKNOWN then
             testPlayerName = "You"
         else
             testPlayerName = playerName
@@ -1565,6 +1579,7 @@ function NS.Fn.LayoutRow(row, index)
     end
 end
 
+---@return number?
 function NS.Fn.SafeNum(v, fallback)
     if NS.Fn.IsSecret(v) or type(v) ~= "number" then
         return fallback
@@ -1716,7 +1731,9 @@ function NS.Fn.GetPullThreshold()
     local pClass
     if UnitClass then
         local okC, _, cls = pcall(UnitClass, "player")
-        pClass = (okC and not NS.Fn.IsSecret(cls) and type(cls) == "string") and cls or nil
+        if okC and not NS.Fn.IsSecret(cls) and type(cls) == "string" then
+            pClass = cls
+        end
     end
     if pClass and NS.Data.RANGED_CLASSES[pClass] then
         return 1.30
@@ -1872,7 +1889,11 @@ function NS.Fn.Render()
     if tankHighlight and playerEntry then
         local lostAggro = not playerEntry.isTanking
         local maxRivalRatio = 0
-        local pVal = (not playerEntry.secret and not NS.Fn.IsSecret(playerEntry.value) and type(playerEntry.value) == "number" and playerEntry.value > 0) and playerEntry.value or nil
+        local rawPVal = playerEntry.value
+        local pVal
+        if not playerEntry.secret and not NS.Fn.IsSecret(rawPVal) and type(rawPVal) == "number" and rawPVal > 0 then
+            pVal = rawPVal
+        end
         for i = 1, #data do
             local other = data[i]
             if other and other ~= playerEntry and other ~= petEntry then
@@ -1894,7 +1915,7 @@ function NS.Fn.Render()
                 end
             end
         end
-        if playerEntry.secret and playerEntry.status == 2 and maxRivalRatio < 0.88 then
+        if playerEntry.secret and canaccessvalue(playerEntry.status) and playerEntry.status == 2 and maxRivalRatio < 0.88 then
             maxRivalRatio = 0.88
         end
         if lostAggro or maxRivalRatio >= 0.95 then
@@ -2502,7 +2523,7 @@ function NS.Fn.ActingAsTank()
     end
     if UnitGroupRolesAssigned then
         local ok, role = pcall(UnitGroupRolesAssigned, "player")
-        if ok and not NS.Fn.IsSecret(role) then
+        if ok and canaccessvalue(role) then
             if role == "TANK" then
                 return true
             end
@@ -2577,7 +2598,9 @@ function NS.Fn.WarningSource(tank)
                     best = petEntry
                 end
             elseif petEntry.secret or best.secret then
-                if (petEntry.status or -1) > (best.status or -1) then
+                local petStatus = canaccessvalue(petEntry.status) and petEntry.status or -1
+                local bestStatus = canaccessvalue(best.status) and best.status or -1
+                if petStatus > bestStatus then
                     best = petEntry
                 end
             elseif petPct and not bestPct then
@@ -2729,10 +2752,12 @@ function NS.Fn.DoUpdate()
                 ui.targetLabel = nil
                 pcall(ui.targetText.SetText, ui.targetText, name)
             else
-                if not name or name == "" then
+                if not canaccessvalue(name) then
+                    name = UNKNOWN or "Unknown"
+                elseif not name or name == "" then
                     name = UNKNOWN or "Unknown"
                 end
-                if name ~= lastMobName then
+                if canaccessvalue(name) and name ~= lastMobName then
                     lastMobName = name
                     NS.Fn.SetTargetLabel(name)
                 end
@@ -3535,24 +3560,24 @@ driver:SetScript("OnEvent", function(self, event, arg1)
 
     if event == "UNIT_PET" then
         petSerial = petSerial + 1
-        local function dropIdentity(unit)
-            local stale = identity[unit]
+        local function dropPetIdentity(u)
+            local stale = identity[u]
             if stale then
                 wipe(stale)
                 NS.Fn.ReleaseToPool(idPool, stale, C.ID_POOL_CAP)
-                identity[unit] = nil
+                identity[u] = nil
             end
         end
-        dropIdentity("pet")
-        dropIdentity("playerpet")
+        dropPetIdentity("pet")
+        dropPetIdentity("playerpet")
         for i = 1, 4 do
-            dropIdentity(PARTYPET[i])
+            dropPetIdentity(PARTYPET[i])
         end
         for i = 1, 40 do
-            dropIdentity(RAIDPET[i])
+            dropPetIdentity(RAIDPET[i])
         end
         if arg1 and not NS.Fn.IsSecret(arg1) and type(arg1) == "string" then
-            dropIdentity(arg1)
+            dropPetIdentity(arg1)
         end
         NS.Fn.RequestUpdate(not inCombat)
         return
@@ -3683,10 +3708,14 @@ SlashCmdList.XIUSTHREATMETER = function(msg)
         local mobName = "nobody"
         if mob and UnitName then
             local okName, name = pcall(UnitName, mob)
-            if not okName or NS.Fn.IsSecret(name) or type(name) ~= "string" or name == "" then
-                mobName = "an enemy"
+            if okName and canaccessvalue(name) then
+                if type(name) == "string" and name ~= "" then
+                    mobName = name
+                else
+                    mobName = "an enemy"
+                end
             else
-                mobName = name
+                mobName = "an enemy"
             end
         end
         local where = "not on screen"
