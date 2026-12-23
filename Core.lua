@@ -998,7 +998,7 @@ function NS.Fn.AddUnit(unit, mob, isPet)
     local tanking = false
     if canaccessvalue(isTanking) and isTanking then
         tanking = true
-    elseif canaccessvalue(plainStatus) and plainStatus >= 2 then
+    elseif plainStatus and plainStatus >= 2 then
         tanking = true
     end
 
