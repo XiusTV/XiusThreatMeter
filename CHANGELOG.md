@@ -2,6 +2,11 @@
 
 All notable changes to Xius Threat Meter are documented here.
 
+## [1.9.3]
+
+### Changed
+- Threat window chrome follows Blizzard Modern or Classic theme, matching Damage Done without a double border.
+
 ## [1.9.0]
 
 ### Changed

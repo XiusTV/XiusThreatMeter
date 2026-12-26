@@ -31,7 +31,7 @@ if type(XiusCore) ~= "table" then
     return
 end
 
-NS.VERSION = "1.9.0"
+NS.VERSION = "1.9.3"
 NS.STYLE_VERSION = 15
 NS.FONT = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
 NS.WHITE = "Interface\\Buttons\\WHITE8X8"
@@ -349,13 +349,15 @@ function NS.TrySetAtlas(tex, atlas, useSize)
 end
 
 function NS.ApplyHudChrome(frame)
-    -- Texture-only body fill + 1px dark outer hairline. No SetBackdrop (secret-size safe).
+    -- Texture-only body fill + optional hairline. No SetBackdrop (secret-size safe).
     if not frame then
         return
     end
     local alpha = (NS.db and NS.db.bgAlpha) or NS.DEFAULTS.bgAlpha or 0.96
     local c = NS.COLOR.window
     local e = NS.COLOR.frameEdge
+    local lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
+    local classic = lib and lib.IsClassicTheme and lib:IsClassicTheme() or false
     if not frame.bodyFill then
         local fill = frame:CreateTexture(nil, "BACKGROUND", nil, -8)
         fill:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
@@ -374,8 +376,9 @@ function NS.ApplyHudChrome(frame)
         end
         frame.bodyAtlas = bodyAtlas
     end
-    frame.bodyFill:SetVertexColor(c[1], c[2], c[3], alpha)
-    if frame.bodyAtlas and frame.bodyAtlas:IsShown() then
+    local hasBodyAtlas = frame.bodyAtlas and frame.bodyAtlas:IsShown()
+    frame.bodyFill:SetVertexColor(c[1], c[2], c[3], hasBodyAtlas and (alpha * 0.55) or alpha)
+    if hasBodyAtlas then
         frame.bodyAtlas:SetAlpha(alpha)
     end
     frame.appliedAlpha = alpha
@@ -393,13 +396,60 @@ function NS.ApplyHudChrome(frame)
             if ht then t:SetHeight(ht) end
             return t
         end
-        -- Skip the top edge so the header's gold top accent stays visible.
-        Line("BOTTOMLEFT", "BOTTOMRIGHT", nil, 1)
-        Line("TOPLEFT", "BOTTOMLEFT", 1, nil)
-        Line("TOPRIGHT", "BOTTOMRIGHT", 1, nil)
+        h.bottom = Line("BOTTOMLEFT", "BOTTOMRIGHT", nil, 1)
+        h.left = Line("TOPLEFT", "BOTTOMLEFT", 1, nil)
+        h.right = Line("TOPRIGHT", "BOTTOMRIGHT", 1, nil)
         frame.hairline = h
     end
+    -- In Blizzard Modern, DamageMeter's body atlas already provides the exact edge chrome;
+    -- hide the extra overlay hairline so Threat matches Damage Done with zero double border.
+    if frame.hairline then
+        if classic or not hasBodyAtlas then
+            local er, eg, eb, ea = e[1], e[2], e[3], e[4]
+            if classic then
+                er, eg, eb, ea = 0.86, 0.72, 0.34, 0.85
+            end
+            if frame.hairline.bottom then frame.hairline.bottom:SetVertexColor(er, eg, eb, ea) end
+            if frame.hairline.left then frame.hairline.left:SetVertexColor(er, eg, eb, ea) end
+            if frame.hairline.right then frame.hairline.right:SetVertexColor(er, eg, eb, ea) end
+            frame.hairline:Show()
+        else
+            frame.hairline:Hide()
+        end
+    end
     frame._xiusHudEdge = true
+end
+
+function NS.ApplyTitleBarTheme(bar)
+    if not bar then
+        return
+    end
+    local lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
+    local classic = lib and lib.IsClassicTheme and lib:IsClassicTheme() or false
+    local hasAtlas = bar.clonedBg and bar.clonedBg:IsShown()
+    local ea = NS.Data.DM_CHROME.EDGE_ALPHA or 0.65
+
+    if not classic and hasAtlas then
+        -- Blizzard Modern: let Blizzard's ui-damagemeters-header-bar atlas draw the exact
+        -- Damage Done header chrome with zero extra gold top/bottom lines layered over it.
+        if bar.fallbackFill then bar.fallbackFill:Hide() end
+        if bar.fallbackTop then bar.fallbackTop:Hide() end
+        if bar.fallbackGlow then bar.fallbackGlow:Hide() end
+        if bar.topEdge then bar.topEdge:Hide() end
+        if bar.bottomEdge then bar.bottomEdge:Hide() end
+    else
+        if bar.fallbackFill then bar.fallbackFill:Show() end
+        if bar.fallbackTop then bar.fallbackTop:Show() end
+        if bar.fallbackGlow then bar.fallbackGlow:Show() end
+        if bar.topEdge then
+            bar.topEdge:SetVertexColor(0.86, 0.72, 0.34, classic and 0.90 or ea)
+            bar.topEdge:Show()
+        end
+        if bar.bottomEdge then
+            bar.bottomEdge:SetVertexColor(0.78, 0.64, 0.30, classic and 0.85 or ea)
+            bar.bottomEdge:Show()
+        end
+    end
 end
 
 function NS.SetFont(fs, size, flags)
@@ -549,6 +599,15 @@ function NS.CreateTitleBar(frame, height)
     bottomEdge:SetVertexColor(0.72, 0.58, 0.28, ea)
     bar.bottomEdge = bottomEdge
     bar.edgeLayer = edgeLayer
+
+    NS.ApplyTitleBarTheme(bar)
+    local lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
+    if lib and lib.RegisterThemeCallback then
+        lib:RegisterThemeCallback("ThreatMeterWindow", function()
+            NS.ApplyHudChrome(frame)
+            NS.ApplyTitleBarTheme(bar)
+        end)
+    end
 
     return bar
 end
@@ -863,14 +922,8 @@ function NS.SyncDamageMeterChrome(ui, C)
             pcall(bar.clonedBg.SetVertexColor, bar.clonedBg, 1, 1, 1, 1)
             bar.clonedBg:SetAlpha(alpha)
             bar.clonedBg:Show()
-            if bar.fallbackFill then
-                bar.fallbackFill:SetAlpha(math.min(alpha, ha))
-                bar.fallbackFill:Show()
-            end
-            if bar.fallbackTop then bar.fallbackTop:Show() end
-            if bar.fallbackGlow then bar.fallbackGlow:Show() end
-            if bar.topEdge then bar.topEdge:Show() end
-            if bar.bottomEdge then bar.bottomEdge:Show() end
+            NS.ApplyTitleBarTheme(bar)
+            NS.ApplyHudChrome(ui.frame)
         end
     end
 
