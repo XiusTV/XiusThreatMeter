@@ -69,7 +69,7 @@ NS.Data.MOB_TOKEN_GUID = {
     targettarget = "token:targettarget",
     focustarget = "token:focustarget",
 }
--- Combat redraws ~18 FPS. No COMBAT_LOG_EVENT_UNFILTERED (forbidden on modern/Forever clients).
+-- Combat redraws about every 0.16s. No COMBAT_LOG_EVENT_UNFILTERED (forbidden on modern/Forever clients).
 NS.Data.C = {
     TITLE_HEIGHT = 22,
     HUD_INSET = 0,
@@ -81,7 +81,7 @@ NS.Data.C = {
     MIN_HEIGHT = 80,
     MAX_HEIGHT = 800,
     MAX_ROWS = 40,
-    RENDER_INTERVAL = 0.055,
+    RENDER_INTERVAL = 0.16,
     COMBAT_REFRESH = 0.5,
     TEST_REFRESH = 1,
     BAR_FILL = 0.8,
@@ -261,7 +261,17 @@ end
 
 
 function NS.Fn.FormatValue(n)
-    if NS.Fn.IsSecret(n) or type(n) ~= "number" then
+    if NS.Fn.IsSecret(n) then
+        local abbr = _G.AbbreviateNumbers
+        if type(abbr) == "function" then
+            local ok, res = pcall(abbr, n)
+            if ok and res ~= nil then
+                return res
+            end
+        end
+        return "0"
+    end
+    if type(n) ~= "number" then
         return "0"
     end
     if n >= 1000000 then
@@ -1157,6 +1167,45 @@ function NS.Fn.CollectThreat(mob, playerOnly)
         end
     end
     scanTime = 0
+    -- Inject API-derived Pull-Aggro bar (tankThreat * raw / scaled) when non-tanking player has plain values
+    if playerEntry and not playerEntry.isTanking and not playerEntry.secret then
+        local pRaw = playerEntry.rawPct
+        local pScaled = playerEntry.pct
+        if canaccessvalue(pRaw) and canaccessvalue(pScaled)
+            and type(pRaw) == "number" and pRaw > 0
+            and type(pScaled) == "number" and pScaled > 0 then
+            local tankVal = 0
+            for i = 1, #data do
+                local d = data[i]
+                if d and d.isTanking and not d.secret and canaccessvalue(d.value) and type(d.value) == "number" and d.value > tankVal then
+                    tankVal = d.value
+                end
+            end
+            if tankVal > 0 then
+                local pullThreat = tankVal * (pRaw / pScaled)
+                if pullThreat > tankVal then
+                    local aggro = NS.Fn.NewEntry()
+                    aggro.unit = nil
+                    aggro.name = "Pull Aggro"
+                    aggro.nameSecret = false
+                    aggro.class = nil
+                    aggro.isPet = false
+                    aggro.isPlayer = false
+                    aggro.isTanking = false
+                    aggro.isPullAggro = true
+                    aggro.status = 0
+                    aggro.secret = false
+                    aggro.value = pullThreat
+                    aggro.pct = floor((pullThreat / tankVal) * 100 + 0.5)
+                    aggro.rawPct = aggro.pct
+                    aggro.tps = 0
+                    aggro.r, aggro.g, aggro.b = 0.86, 0.20, 0.18
+                    aggro.iconID = nil
+                    aggro.petSerial = nil
+                end
+            end
+        end
+    end
     if #data > 1 then
         sort(data, NS.Fn.SortData)
     end
@@ -1683,13 +1732,27 @@ end
 function NS.Fn.PaintSecretText(fs, showValues, value, pct)
     local plainPct = (not NS.Fn.IsSecret(pct) and type(pct) == "number") and floor(pct + 0.5) or nil
     if showValues and NS.Fn.IsNumberLike(value) and NS.Fn.IsNumberLike(pct) then
+        local abbr = _G.AbbreviateNumbers
+        local abbrVal = nil
+        if type(abbr) == "function" then
+            local okA, resA = pcall(abbr, value)
+            if okA and resA ~= nil then
+                abbrVal = resA
+            end
+        end
         if plainPct then
+            if abbrVal ~= nil and pcall(fs.SetFormattedText, fs, "%s (%d%%)", abbrVal, plainPct) then
+                return
+            end
             if pcall(fs.SetFormattedText, fs, "%.0f (%d%%)", value, plainPct) then
                 return
             end
             if pcall(fs.SetFormattedText, fs, "%s (%d%%)", value, plainPct) then
                 return
             end
+        end
+        if abbrVal ~= nil and pcall(fs.SetFormattedText, fs, "%s (%.0f%%)", abbrVal, pct) then
+            return
         end
         if pcall(fs.SetFormattedText, fs, "%.0f (%.0f%%)", value, pct) then
             return
@@ -1896,7 +1959,7 @@ function NS.Fn.Render()
         end
         for i = 1, #data do
             local other = data[i]
-            if other and other ~= playerEntry and other ~= petEntry then
+            if other and other ~= playerEntry and other ~= petEntry and not other.isPullAggro then
                 if other.isTanking then
                     lostAggro = true
                 end
@@ -1932,18 +1995,37 @@ function NS.Fn.Render()
     local useClassColors = DB.classColors ~= false
     local warnThreshold = DB.warnThreshold or 90
     local n = ui.numRows
+    -- Pin local player to bottom visible row if ranked outside top N (20-40m raids)
+    local pinnedPlayerRank = nil
+    if playerEntry and n > 0 and #data > n then
+        for idx = n + 1, #data do
+            if data[idx] == playerEntry then
+                pinnedPlayerRank = idx
+                break
+            end
+        end
+    end
     for i = 1, n do
         local row = ui.rows[i]
+        local rankNum = i
         local e = data[i]
+        if pinnedPlayerRank and i == n then
+            e = playerEntry
+            rankNum = pinnedPlayerRank
+        end
         if row and e then
             local nameChanged = false
             local r, g, b
             local glowMode = nil
             local rowTankState = nil
-            if tankHighlight and e.isPlayer and tankState then
+            if e.isPullAggro then
+                r, g, b = e.r or 0.86, e.g or 0.20, e.b or 0.18
+            elseif tankHighlight and e.isPlayer and tankState then
                 rowTankState = tankState
             end
-            if tankFillOverride and e.isPlayer and tankState then
+            if e.isPullAggro then
+                -- Keep synthetic Pull Aggro bar crisp crimson
+            elseif tankFillOverride and e.isPlayer and tankState then
                 if tankState == "safe" then
                     r, g, b = COLOR.tankSafe[1], COLOR.tankSafe[2], COLOR.tankSafe[3]
                 elseif tankState == "amber" then
@@ -2039,17 +2121,17 @@ function NS.Fn.Render()
                 if NS.Fn.IsNumberLike(e.pct) then
                     pcall(row.bar.SetValue, row.bar, e.pct)
                 end
-                if NS.Fn.IsSecret(e.name) or row.rank ~= i or row.unitName ~= e.name then
-                    row.rank = i
+                if NS.Fn.IsSecret(e.name) or row.rank ~= rankNum or row.unitName ~= e.name then
+                    row.rank = rankNum
                     nameChanged = true
                     if NS.Fn.IsSecret(e.name) then
                         row.unitName = nil
-                        if not pcall(row.name.SetFormattedText, row.name, "%d. %s", i, e.name) then
+                        if not pcall(row.name.SetFormattedText, row.name, "%d. %s", rankNum, e.name) then
                             pcall(row.name.SetText, row.name, e.name)
                         end
                     else
                         row.unitName = e.name
-                        row.name:SetFormattedText("%d. %s", i, e.name or "")
+                        row.name:SetFormattedText("%d. %s", rankNum, e.name or "")
                     end
                 end
                 NS.Fn.PaintSecretText(row.value, showValues, e.value, e.pct)
@@ -2082,16 +2164,23 @@ function NS.Fn.Render()
                     row.bar:SetValue(fillVal)
                 end
                 if NS.Fn.IsSecret(e.name) then
-                    row.rank = i
+                    row.rank = rankNum
                     row.unitName = nil
                     nameChanged = true
-                    if not pcall(row.name.SetFormattedText, row.name, "%d. %s", i, e.name) then
+                    if not pcall(row.name.SetFormattedText, row.name, "%d. %s", rankNum, e.name) then
                         pcall(row.name.SetText, row.name, e.name)
                     end
-                elseif row.rank ~= i or row.unitName ~= e.name then
-                    row.rank = i
+                elseif e.isPullAggro then
+                    if row.rank ~= 0 or row.unitName ~= e.name then
+                        row.rank = 0
+                        row.unitName = e.name
+                        row.name:SetText(e.name or "Pull Aggro")
+                        nameChanged = true
+                    end
+                elseif row.rank ~= rankNum or row.unitName ~= e.name then
+                    row.rank = rankNum
                     row.unitName = e.name
-                    row.name:SetFormattedText("%d. %s", i, e.name or "")
+                    row.name:SetFormattedText("%d. %s", rankNum, e.name or "")
                     nameChanged = true
                 end
                 local plainPct = (type(e.pct) == "number") and e.pct or 0
@@ -3330,7 +3419,7 @@ end
 ----------------------------------------------------------------------
 -- Driver
 -- Threat events set a dirty flag; combat OnUpdate paints at C.RENDER_INTERVAL
--- (~18 FPS) and keeps a C.COMBAT_REFRESH safety poll. Out of combat the
+-- (~0.16s) and keeps a C.COMBAT_REFRESH safety poll. Out of combat the
 -- OnUpdate script is always removed — target/threat events call Update
 -- directly. No COMBAT_LOG_EVENT_UNFILTERED handler on purpose.
 ----------------------------------------------------------------------

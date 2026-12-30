@@ -1,12 +1,12 @@
 # Xius Threat Meter
 
-> Live group threat bars plus an out-of-combat Ability Threat Estimator.
+> Live group threat bars, an out-of-combat Ability Threat Estimator, and Avoid hazard alerts.
 
 ## Overview
 
 **Xius Threat Meter** shows real-time party and raid threat with class-colored bars, pull-threshold warnings, and a compact lockable window. Out of combat, the Ability Threat Estimator previews how much threat your abilities generate so openers are easier to plan.
 
-Settings live inside **Xius Core**. Open them with `/xthreat` or from the `/xius` workspace.
+Settings live inside **Xius Core**. Open them with `/xthreat`, `/xavoid`, or from the `/xius` workspace.
 
 ## Features
 
@@ -18,6 +18,7 @@ Settings live inside **Xius Core**. Open them with `/xthreat` or from the `/xius
 - **Target or focus tracking** — Choose which enemy unit the meter follows
 - **Movable & lockable** — Drag, resize, lock, and reset the window position
 - **Xius Core integration** — Styling, scale, row limits, alerts, and test mode in the shared settings window
+- **Avoid hazard alerts** — Audio, screen-edge flash, and a movable badge for avoidable ground effects, cleaves, and environmental damage (`/xavoid`). Pauses automatically while GTFO is enabled.
 
 ## Slash Commands
 
@@ -34,6 +35,10 @@ Primary command: `/xthreat` (aliases: `/xtm`, `/threat`)
 | `/xthreat abilities` | Open the Ability Threat Estimator |
 | `/xthreat check` | Print why the window may be hidden |
 | `/xthreat help` | List commands |
+| `/xavoid` | Open Avoid settings on the Threat Meter page |
+| `/xavoid test [high\|std\|low\|ff]` | Preview a hazard alert |
+| `/xavoid mute` / `unmute` | Silence or restore Avoid alerts |
+| `/xavoid log` | Print the recent hazard log |
 
 ## Dependencies
 

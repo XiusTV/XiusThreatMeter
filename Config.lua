@@ -31,7 +31,7 @@ if type(XiusCore) ~= "table" then
     return
 end
 
-NS.VERSION = "1.9.3"
+NS.VERSION = "1.10.1"
 NS.STYLE_VERSION = 15
 NS.FONT = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
 NS.WHITE = "Interface\\Buttons\\WHITE8X8"
@@ -145,35 +145,20 @@ local function CopyValue(v)
     return t
 end
 
--- Xius Core keeps this addon's settings on XiusUIDB.threat and copies that
--- table when a profile changes. Saved variables then replace the global, so
--- rejoin the two tables here. The meter table is what the last session saved.
+-- Live meter settings stay on XiusThreatMeterDB. A one-time copy from the
+-- legacy XiusUIDB.threat table runs only when the meter table is still empty.
 function NS.BindCoreDB()
     if type(XiusThreatMeterDB) ~= "table" then
         XiusThreatMeterDB = {}
     end
-    if type(XiusUIDB) ~= "table" then
-        return XiusThreatMeterDB
-    end
-    if type(XiusUIDB.threat) ~= "table" then
-        XiusUIDB.threat = {}
-    end
-    local core = XiusUIDB.threat
     local live = XiusThreatMeterDB
-    if live ~= core then
-        local coreHas = next(core) ~= nil
-        local liveHas = next(live) ~= nil
-        if liveHas or not coreHas then
-            for key in pairs(core) do
-                core[key] = nil
-            end
-            for key, value in pairs(live) do
-                core[key] = value
-            end
+    local legacy = _G.XiusUIDB
+    if next(live) == nil and type(legacy) == "table" and type(legacy.threat) == "table" and next(legacy.threat) ~= nil then
+        for key, value in pairs(legacy.threat) do
+            live[key] = value
         end
-        XiusThreatMeterDB = core
     end
-    return XiusThreatMeterDB
+    return live
 end
 
 -- Merge defaults only into missing keys. Never overwrite a saved 0/false/"" with nil.

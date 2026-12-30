@@ -29,6 +29,10 @@ local SUB_TABS = {
     { id = "general", text = "General", width = 96 },
     { id = "appearance", text = "Appearance & Bars", width = 146 },
     { id = "alerts", text = "Alerts & Roles", width = 124 },
+    { id = "avoid", text = "Avoid Alerts", width = 112 },
+    { id = "avoidAudio", text = "Avoid Audio", width = 112 },
+    { id = "avoidRules", text = "Avoid Rules", width = 112 },
+    { id = "avoidLog", text = "Avoid Log", width = 100 },
 }
 
 local function Snap(v, step, minV, maxV)
@@ -169,7 +173,7 @@ local function BuildGeneral(api, db)
         Apply()
     end)
     api:AddSlider("Background opacity", 0, 1, 0.05, function()
-        return db.bgAlpha or 0.85
+        return db.bgAlpha or 0.96
     end, function(value)
         db.bgAlpha = Snap(value, 0.05, 0, 1)
         Apply()
@@ -238,7 +242,7 @@ local function BuildAppearance(api, db)
         Apply()
     end, "Blizzard matches the default status bar. Flat is a solid fill. Raid uses the raid-frame bar.")
     api:AddSlider("Font size", 8, 18, 1, function()
-        return db.fontSize or 11
+        return db.fontSize or 10
     end, function(value)
         db.fontSize = Snap(value, 1, 8, 18)
         Apply()
@@ -250,7 +254,7 @@ local function BuildAppearance(api, db)
         Apply()
     end)
     api:AddSlider("Bar spacing", 0, 8, 1, function()
-        return db.barSpacing or 2
+        return db.barSpacing or 1
     end, function(value)
         db.barSpacing = Snap(value, 1, 0, 8)
         Apply()
@@ -377,6 +381,8 @@ Lib:RegisterModule({
     getDB = function()
         return NS.db
     end,
+    resetLabel = "Defaults",
+    resetTip = "Restore Threat Meter options. This does not reset Avoid settings. Use Reset Avoid Defaults on the Avoid tabs for those.",
     onResetDefaults = function()
         if NS.ResetAllSettings then
             NS.ResetAllSettings()
@@ -412,6 +418,13 @@ Lib:RegisterModule({
             BuildAppearance(api, db)
         elseif tab == "alerts" then
             BuildAlerts(api, db)
+        elseif tab == "avoid" or tab == "avoidAudio" or tab == "avoidRules" or tab == "avoidLog" then
+            local Avoid = NS.Avoid
+            if Avoid and Avoid.Settings and Avoid.Settings.BuildTab then
+                Avoid.Settings.BuildTab(api, tab)
+            else
+                api:AddNote("Avoid alerts are still loading. Close this window and open it again.")
+            end
         else
             BuildGeneral(api, db)
         end

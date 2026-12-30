@@ -2,6 +2,20 @@
 
 All notable changes to Xius Threat Meter are documented here.
 
+## [1.10.1]
+
+### Added
+- Avoid alerts pause automatically while GTFO is enabled, with a Threat Meter status line, greyed-out Avoid toggles, and an optional Allow alongside GTFO override.
+- API-derived Pull-Aggro threshold bar (`tankThreat * raw / scaled`).
+- Option to pin the local player to the bottom row (AlwaysShowSelf) in large raids.
+- Secret-safe threat/TPS number formatting via AbbreviateNumbers().
+
+## [1.10.0]
+
+### Added
+- Merged Xius Avoid into Threat Meter as an internal `Avoid` module. Hazard alerts, `/xavoid`, and Avoid settings now live on the Threat Meter page.
+- One-time SavedVariables migration copies `XiusAvoidDB` into `XiusThreatMeterDB.avoid` when Avoid settings are not initialized yet.
+
 ## [1.9.3]
 
 ### Changed
@@ -37,18 +51,18 @@ All notable changes to Xius Threat Meter are documented here.
 - Estimated threat lines on spell tooltips while out of combat (skipped in combat and when values are secret).
 - Xius Core settings: enable the estimator and open the breakdown from the Threat Meter **General** tab. `/xtm abilities` also opens it.
 - Bar options: show TPS separately from threat numbers, bar growth (top-to-bottom or bottom-to-top), and sort order (highest, lowest, or tank first).
-- Visibility options: show while solo / in party / in raid (replacing the old single “only in a group” toggle).
+- Visibility options: show while solo / in party / in raid (replacing the old single â€œonly in a groupâ€ toggle).
 - Aggro warning split into visual and audio toggles, plus a Test Sound button. Separate control for including your pet in the warning.
 - Class-color toggle for bars (when off, bars use threat colors).
 - Colored addon title in the AddOns list. `LoadSavedVariablesFirst`. Broader client load tags (`120100`, Forever / Camelot game types on the main TOC).
 
 ### Changed
-- Settings pages use Xius Core’s top sub-tabs: **General**, **Appearance & Bars**, and **Alerts & Roles**.
+- Settings pages use Xius Coreâ€™s top sub-tabs: **General**, **Appearance & Bars**, and **Alerts & Roles**.
 - Dropped leftover `XiusUI` fallbacks; the addon requires Xius Core only.
 - Removed unused faded-strip / arrow-glyph helpers from Config in favor of the shared Xius Core look.
 
 ### Improved
-- TPS samples clear when the target or combat ends so the previous fight’s rate never bleeds into the next pull.
+- TPS samples clear when the target or combat ends so the previous fightâ€™s rate never bleeds into the next pull.
 - Options refresh live while the Threat page is open; OpenOptions can jump to a specific sub-tab.
 
 ## [1.6.2] - 2026-11-16
@@ -126,7 +140,7 @@ All notable changes to Xius Threat Meter are documented here.
 ## [1.5.3] - 2026-10-19
 
 ### Fixed
-- Removed the washed-out “erased” band across the right side of the title bar (caused by side-faded glow strips).
+- Removed the washed-out â€œerasedâ€ band across the right side of the title bar (caused by side-faded glow strips).
 - Title bar glow is now a single full-width vertical fade that matches the Damage Done meter more cleanly.
 
 ### Changed
@@ -143,7 +157,7 @@ All notable changes to Xius Threat Meter are documented here.
 - Out-of-combat scanning stops when there is no hostile target/focus (lower CPU use).
 - Aggro warning resets when switching to a different mob.
 - Unrelated nameplate threat events are ignored.
-- Skips threat API calls on missing units and skips sorting for 0–1 entries.
+- Skips threat API calls on missing units and skips sorting for 0â€“1 entries.
 
 ### Changed
 - Title bar height reduced toward the built-in Damage Done meter proportions.

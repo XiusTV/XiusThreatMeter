@@ -1,17 +1,24 @@
 ## Interface: 120100, 16001
 ## Title: |cffFFD100Xius|r Threat Meter
-## Notes: Group threat meter and ability threat estimator for World of Warcraft Forever. Type /xthreat
+## Notes: Group threat meter, ability threat estimator, and avoidable-hazard alerts for World of Warcraft Forever. Type /xthreat or /xavoid
 ## IconTexture: Interface\Icons\Ability_Warrior_DefensiveStance
 ## Author: Xius
-## Version: 1.9.3
-## SavedVariables: XiusThreatMeterDB
+## Version: 1.10.1
+## SavedVariables: XiusThreatMeterDB, XiusAvoidDB
 ## LoadSavedVariablesFirst: 1
 ## Group: XiusCore
 ## X-Part-Of: XiusCore
 ## Dependencies: XiusCore
+## OptionalDeps: GTFO
 
 Config.lua
 Core.lua
 AbilityThreat.lua
 Options.lua
+Avoid/Core.lua
+Avoid/Data/Spells.lua
+Avoid/Audio.lua
+Avoid/UI.lua
+Avoid/Detector.lua
+Avoid/Settings.lua
 Libs/SettingsGlue.lua
