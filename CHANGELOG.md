@@ -2,6 +2,11 @@
 
 All notable changes to Xius Threat Meter are documented here.
 
+## v1.10.2 (2027-01-02)
+
+- Improved `Avoid` hazard detection (`Avoid/Detector.lua`, `Avoid/Data/Spells.lua`, `Avoid/Core.lua`) with mirror-timer breath tracking and player aura checks.
+- Updated `Core.lua`, `AbilityThreat.lua`, and `Libs/SettingsGlue.lua` for XiusCore 3-theme consistency.
+
 ## [1.10.1]
 
 ### Added

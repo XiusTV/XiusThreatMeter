@@ -3,7 +3,7 @@
 ## Notes: Group threat meter, ability threat estimator, and avoidable-hazard alerts for World of Warcraft Forever. Type /xthreat or /xavoid
 ## IconTexture: Interface\Icons\Ability_Warrior_DefensiveStance
 ## Author: Xius
-## Version: 1.10.1
+## Version: 1.10.2
 ## SavedVariables: XiusThreatMeterDB, XiusAvoidDB
 ## LoadSavedVariablesFirst: 1
 ## Group: XiusCore

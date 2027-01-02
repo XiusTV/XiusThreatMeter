@@ -1210,11 +1210,13 @@ local function SaveAbilityWindowPos()
         point, relativePoint = "CENTER", "CENTER"
     end
     NS.db.abilityWindowPoint = { point or "CENTER", relativePoint or "CENTER", floor(SafeNum(x, 0) + 0.5), floor(SafeNum(y, 0) + 0.5) }
+    _G.XiusCore.Mover:CapturePosition("AbilityThreat")
     NS.db.abilityWindowWidth = floor(SafeNum(f:GetWidth(), DEFAULT_W) + 0.5)
     NS.db.abilityWindowHeight = floor(SafeNum(f:GetHeight(), DEFAULT_H) + 0.5)
 end
 
 local function RestoreAbilityWindowPos()
+    if _G.XiusCore.Mover:Defer("AbilityThreatDock", RestoreAbilityWindowPos) then return end
     local f = ui.frame
     if not f then
         return
@@ -1416,20 +1418,16 @@ local function CreateAbilityWindow()
         f:SetResizeBounds(MIN_W, MIN_H, MAX_W, MAX_H)
     elseif f.SetMinResize then
         f:SetMinResize(MIN_W, MIN_H)
-        f:SetMaxResize(MAX_W, MAX_H)
+        local setMax = f["SetMaxResize"]
+        if type(setMax) == "function" then
+            pcall(setMax, f, MAX_W, MAX_H)
+        end
     end
     f:SetClampedToScreen(true)
     f:EnableMouse(true)
     f:RegisterForDrag("LeftButton")
     PaintBox(f, { 0.06, 0.06, 0.08, 0.96 }, NS.HUD_BORDER)
 
-    f:SetScript("OnDragStart", function(self)
-        self:StartMoving()
-    end)
-    f:SetScript("OnDragStop", function(self)
-        self:StopMovingOrSizing()
-        SaveAbilityWindowPos()
-    end)
     f:SetScript("OnSizeChanged", function()
         if ui.frame then
             ApplyColumnLayout()
@@ -1659,7 +1657,7 @@ local function CreateAbilityWindow()
     grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
     grip:SetAlpha(0.75)
     grip:SetScript("OnMouseDown", function(_, button)
-        if button == "LeftButton" then
+        if button == "LeftButton" and not InCombat() then
             f:StartSizing("BOTTOMRIGHT")
         end
     end)
@@ -1674,6 +1672,12 @@ local function CreateAbilityWindow()
     f:SetFrameStrata("DIALOG")
     f:SetFrameLevel(100)
     RestoreAbilityWindowPos()
+    _G.XiusCore.Mover:BindHUD("AbilityThreat", f, {
+        label = "Ability Threat", legacyPos = NS.db and NS.db.abilityWindowPoint,
+        defaultPoint = "CENTER", defaultX = 0, defaultY = 40,
+        onSave = SaveAbilityWindowPos,
+        onReset = function() if NS.db then NS.db.abilityWindowPoint = nil end end,
+    })
     ApplyColumnLayout()
 
     f:Hide()

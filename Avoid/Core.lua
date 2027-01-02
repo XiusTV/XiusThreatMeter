@@ -464,39 +464,16 @@ local function GTFOLoaded()
     return false
 end
 
-local function GTFOEnabledForPlayer()
-    local player = ns.SafeString(UnitName and UnitName("player"), nil)
-    if not player then
-        return false
-    end
-    if C_AddOns and C_AddOns.GetAddOnEnableState then
-        local ok, state = pcall(C_AddOns.GetAddOnEnableState, "GTFO", player)
-        local value = ok and ns.SafeNumber(state, 0) or 0
-        if value and value > 0 then
-            return true
-        end
-    end
-    if GetAddOnEnableState then
-        local ok, state = pcall(GetAddOnEnableState, player, "GTFO")
-        local value = ok and ns.SafeNumber(state, 0) or 0
-        if value and value > 0 then
-            return true
-        end
-    end
-    return false
-end
-
 function ns.IsGTFOActive()
-    if GTFOLoaded() then
-        return true
+    if not GTFOLoaded() then return false end
+    local gtfo = _G.GTFO
+    if ns.IsSecret(gtfo) or type(gtfo) ~= "table" then return false end
+    local settings = gtfo.Settings
+    if not ns.IsSecret(settings) and type(settings) == "table" then
+        local active = settings.Active
+        if not ns.IsSecret(active) and active == false then return false end
     end
-    if GTFOEnabledForPlayer() then
-        return true
-    end
-    if type(_G.GTFO) == "table" then
-        return true
-    end
-    return false
+    return true
 end
 
 function ns.IsPausedByGTFO()

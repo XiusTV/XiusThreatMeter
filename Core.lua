@@ -2261,6 +2261,7 @@ end
 
 -- Always stored as the window's top-left corner so minimizing collapses upward.
 function NS.Fn.SavePosition()
+    if _G.XiusCore.Mover:Defer("threatSave", NS.Fn.SavePosition) then return end
     local f = ui.frame
     local left, top = NS.Fn.SafeNum(f:GetLeft()), NS.Fn.SafeNum(f:GetTop())
     if not left or not top then
@@ -2275,9 +2276,11 @@ function NS.Fn.SavePosition()
     end
     f:ClearAllPoints()
     f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+    _G.XiusCore.Mover:CapturePosition("threat")
 end
 
 function NS.Fn.RestorePosition()
+    if _G.XiusCore.Mover:Defer("threatRestore", NS.Fn.RestorePosition) then return end
     local f = ui.frame
     if f.SetDontSavePosition then
         pcall(f.SetDontSavePosition, f, true)
@@ -2289,6 +2292,7 @@ function NS.Fn.RestorePosition()
     f:SetSize(DB.width, DB.height)
     f:ClearAllPoints()
     f:SetPoint(p[1] or "CENTER", UIParent, p[2] or "CENTER", p[3] or 0, p[4] or 0)
+    _G.XiusCore.Mover:CapturePosition("threat")
 end
 
 function NS.Fn.ShouldShow()
@@ -2410,6 +2414,7 @@ function NS.Fn.SetTargetLabel(text)
 end
 
 function NS.ApplySettings(reanchor)
+    if _G.XiusCore.Mover:Defer("threatSettings", function() NS.ApplySettings(reanchor) end) then return end
     if not ui.frame then
         return
     end
@@ -3155,13 +3160,14 @@ function NS.Fn.CreateHeaderButton(parent, kind)
 end
 
 function NS.Fn.TitleBar_OnDragStart()
-    if not DB.locked then
+    if not DB.locked and not (InCombatLockdown and InCombatLockdown()) then
         ui.moving = true
         ui.frame:StartMoving()
     end
 end
 
 function NS.Fn.TitleBar_OnDragStop()
+    if _G.XiusCore.Mover:Defer("threatStop", NS.Fn.TitleBar_OnDragStop) then return end
     if not ui.moving then
         return
     end
@@ -3406,9 +3412,7 @@ function NS.Fn.CreateWindow()
     end
     local core = _G.XiusCore
     if core and core.RegisterMover then
-        core:RegisterMover("threat", f, "Threat Meter", function(unlocked)
-            NS.SetLocked(not unlocked)
-        end, function()
+        core:RegisterMover("threat", f, "Threat Meter", nil, function()
             NS.ResetPosition()
         end, function()
             NS.Fn.SavePosition()
@@ -3489,6 +3493,7 @@ end
 
 local EVENTS = {
     "PLAYER_ENTERING_WORLD",
+    "ZONE_CHANGED_NEW_AREA",
     "PLAYER_TARGET_CHANGED",
     "PLAYER_FOCUS_CHANGED",
     "UNIT_THREAT_LIST_UPDATE",
@@ -3719,9 +3724,9 @@ driver:SetScript("OnEvent", function(self, event, arg1)
         return
     end
 
-    if event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
+    if event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
         NS.Fn.WipeIdentity()
-        if event == "PLAYER_ENTERING_WORLD" then
+        if event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
             testPlayerName = nil
             testPlayerClass = nil
             lastMobGUID = nil

@@ -94,7 +94,16 @@ local function IsPlayerTanking()
     return false
 end
 
+local activeEncounter
 local function IsSuppressed(rule)
+    if rule and (rule.instance or rule.outside) and GetInstanceInfo then
+        local ok, _, kind, _, _, _, _, _, instance = pcall(GetInstanceInfo)
+        if not ok then return true end
+        kind, instance = ns.SafeString(kind), ns.SafeNumber(instance)
+        if rule.instance and instance ~= rule.instance then return true end
+        if rule.outside and kind ~= "none" then return true end
+    end
+    if rule and rule.encounter and activeEncounter and activeEncounter ~= rule.encounter then return true end
     if ns.IsPausedByGTFO and ns.IsPausedByGTFO() then
         return true
     end
@@ -319,8 +328,9 @@ local function HandleCombatLogEvent()
 
     local isDamage = (subevent == "SPELL_DAMAGE" and evDB.damage)
         or (subevent == "SPELL_PERIODIC_DAMAGE" and evDB.periodic)
-    local isMissed = (subevent == "SPELL_MISSED" and evDB.missed)
-    local isAura = ((subevent == "SPELL_AURA_APPLIED" or subevent == "SPELL_AURA_APPLIED_DOSE") and evDB.aura)
+    local isMissed = evDB.missed and (subevent == "SPELL_MISSED" or subevent == "SPELL_PERIODIC_MISSED")
+    local isAura = evDB.aura and (subevent == "SPELL_AURA_APPLIED" or subevent == "SPELL_AURA_APPLIED_DOSE"
+        or subevent == "SPELL_AURA_REFRESH") and ns.SafeString(p15) == "DEBUFF"
 
     if not (isDamage or isMissed or isAura) then
         return
@@ -334,7 +344,7 @@ local function HandleCombatLogEvent()
     spellID = floor(spellID)
 
     local rule, isCustom = ns.ResolveSpellRule(spellID)
-    if rule and rule.tier == "MUTE" then
+    if rule and (rule.tier == "MUTE" or (rule.applicationOnly and not isAura)) then
         return
     end
 
@@ -395,6 +405,24 @@ end
 -- WoW: Forever Restricted-CLEU Adapters (UNIT_AURA + UNIT_COMBAT)
 ---------------------------------------------------------------------------
 
+local auraStacks = {}
+local function CheckPlayerAura(aura, updated)
+    if ns.IsSecret(aura) or type(aura) ~= "table" then return end
+    local spellID = ns.SafeNumber(aura.spellId)
+    if not spellID then return end
+    local rule, custom = ns.ResolveSpellRule(spellID)
+    if not rule or rule.tier == "MUTE" or not (rule.aura or custom) then return end
+    local stacks = ns.SafeNumber(aura.applications, 0) or 0
+    local instanceID = ns.SafeNumber(aura.auraInstanceID)
+    local previous = instanceID and auraStacks[instanceID]
+    if instanceID then auraStacks[instanceID] = stacks end
+    if updated and (not (rule.alertStacks or rule.minStacks or custom) or not previous or stacks <= previous) then return end
+    if math.max(stacks, 1) < (rule.minStacks or 1) or IsSuppressed(rule) then return end
+    local name, icon = ns.GetSpellMeta(spellID, ns.SafeString(aura.name))
+    local detail = stacks > 1 and ("Stacks: " .. tostring(stacks)) or "Hazard Aura"
+    DispatchAlert(rule.tier, spellID, name, icon, 0, 0, detail, "UNIT_AURA", false)
+end
+
 local function HandlePlayerAura(updateInfo)
     if ns.IsPausedByGTFO and ns.IsPausedByGTFO() then
         return
@@ -407,26 +435,28 @@ local function HandlePlayerAura(updateInfo)
         return
     end
     local added = updateInfo.addedAuras
-    if type(added) ~= "table" or ns.IsSecret(added) then
-        return
+    local full = updateInfo.isFullUpdate
+    if not ns.IsSecret(full) and full then
+        for id in pairs(auraStacks) do auraStacks[id] = nil end
     end
-    for i = 1, #added do
-        local aura = added[i]
-        if type(aura) == "table" and not ns.IsSecret(aura) then
-            local spellID = ns.SafeNumber(aura.spellId, nil)
-            if spellID then
-                spellID = floor(spellID)
-                local rule, isCustom = ns.ResolveSpellRule(spellID)
-                if rule and rule.tier ~= "MUTE" and (rule.aura or isCustom) then
-                    local stacks = ns.SafeNumber(aura.applications, 1) or 1
-                    local minStacks = (rule.minStacks and tonumber(rule.minStacks)) or 1
-                    if stacks >= minStacks and not IsSuppressed(rule) then
-                        local name, icon = ns.GetSpellMeta(spellID, ns.SafeString(aura.name, nil))
-                        local detail = stacks > 1 and ("Stacks: " .. tostring(stacks)) or "Hazard Aura"
-                        DispatchAlert(rule.tier, spellID, name, icon, 0, 0, detail, "UNIT_AURA", false)
-                    end
-                end
-            end
+    local removed = updateInfo.removedAuraInstanceIDs
+    if not ns.IsSecret(removed) and type(removed) == "table" then
+        for i = 1, #removed do
+            local id = ns.SafeNumber(removed[i])
+            if id then auraStacks[id] = nil end
+        end
+    end
+    if not ns.IsSecret(added) and type(added) == "table" then
+        for i = 1, #added do CheckPlayerAura(added[i], false) end
+    end
+    local updated = updateInfo.updatedAuraInstanceIDs
+    if not C_UnitAuras or not C_UnitAuras.GetAuraDataByAuraInstanceID
+        or ns.IsSecret(updated) or type(updated) ~= "table" then return end
+    for i = 1, #updated do
+        local id = ns.SafeNumber(updated[i])
+        if id then
+            local ok, aura = pcall(C_UnitAuras.GetAuraDataByAuraInstanceID, "player", id)
+            if ok then CheckPlayerAura(aura, true) end
         end
     end
 end
@@ -477,7 +507,39 @@ end
 -- Event Lifecycle & Public Test Trigger
 ---------------------------------------------------------------------------
 
+local breathTimer
+local function StopBreathTimer()
+    if breathTimer then
+        breathTimer:Cancel()
+        breathTimer = nil
+    end
+end
+
+local function MirrorTimer(timerType, scale)
+    local kind = ns.SafeString(timerType)
+    scale = ns.SafeNumber(scale)
+    if kind == "EXHAUSTION" and scale and scale < 0 and not IsSuppressed() then
+        DispatchAlert("HIGH", nil, "Fatigue", nil, 0, 0, nil, "MIRROR_TIMER_START", false)
+    elseif kind == "BREATH" then
+        StopBreathTimer()
+        if not scale or scale >= 0 or not (C_Timer and C_Timer.NewTicker and GetMirrorTimerProgress) then return end
+        breathTimer = C_Timer.NewTicker(0.25, function()
+            local ok, progress = pcall(GetMirrorTimerProgress, "BREATH")
+            progress = ok and ns.SafeNumber(progress)
+            if not progress then
+                StopBreathTimer()
+            elseif progress <= 0 then
+                StopBreathTimer()
+                if not IsSuppressed() then
+                    DispatchAlert("LOW", nil, "Drowning", nil, 0, 0, nil, "MIRROR_TIMER_START", false)
+                end
+            end
+        end)
+    end
+end
+
 function Detector.Suspend()
+    StopBreathTimer()
     if eventFrame then
         eventFrame:UnregisterAllEvents()
     end
@@ -489,11 +551,14 @@ function Detector.SyncEvents()
         return
     end
     eventFrame:UnregisterAllEvents()
+    StopBreathTimer()
     if ns.IsPausedByGTFO and ns.IsPausedByGTFO() then
         cleuAvailable = false
         return
     end
     eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+    eventFrame:RegisterEvent("ENCOUNTER_START")
+    eventFrame:RegisterEvent("ENCOUNTER_END")
 
     local db = ns.db
     if not db or not db.enabled or not AnyTierEnabled() then
@@ -521,6 +586,11 @@ function Detector.SyncEvents()
         if ok then
             cleuAvailable = true
         end
+    end
+
+    if evDB.environmental and not cleuAvailable then
+        eventFrame:RegisterEvent("MIRROR_TIMER_START")
+        eventFrame:RegisterEvent("MIRROR_TIMER_STOP")
     end
 
     if evDB.aura then
@@ -565,12 +635,19 @@ function Detector.Init()
             if event == "COMBAT_LOG_EVENT_UNFILTERED" then
                 HandleCombatLogEvent()
             elseif event == "UNIT_AURA" then
-                if arg1 == "player" then
+                if ns.SafeString(arg1) == "player" then
                     HandlePlayerAura(arg2)
                 end
             elseif event == "UNIT_COMBAT" then
                 HandleUnitCombat(arg1, arg2, arg3, arg4, arg5)
-            elseif event == "PLAYER_ENTERING_WORLD" then
+            elseif event == "MIRROR_TIMER_START" then
+                MirrorTimer(arg1, arg4)
+            elseif event == "MIRROR_TIMER_STOP" then
+                if ns.SafeString(arg1) == "BREATH" then StopBreathTimer() end
+            elseif event == "ENCOUNTER_START" then
+                activeEncounter = ns.SafeNumber(arg1)
+            elseif event == "ENCOUNTER_END" or event == "PLAYER_ENTERING_WORLD" then
+                activeEncounter = nil
                 RefreshPlayerGUID()
             end
         end)

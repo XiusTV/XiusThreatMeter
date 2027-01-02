@@ -391,22 +391,6 @@ Lib:RegisterModule({
             Apply()
         end
     end,
-    onUnlock = function(unlocked)
-        if NS.SetLocked then
-            NS.SetLocked(not unlocked)
-            return
-        end
-        if NS.db then
-            NS.db.locked = not unlocked
-        end
-    end,
-    onUnlockFrames = function()
-        if NS.SetLocked then
-            NS.SetLocked(false)
-        elseif NS.db then
-            NS.db.locked = false
-        end
-    end,
     buildContent = function(_, api, spec, subTab)
         local db = NS.db
         if not db then
